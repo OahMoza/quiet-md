@@ -614,10 +614,16 @@ pub const SIDEBAR_MIN_CONTENT: f32 = 540.0;
 // The web demo is framed as a macOS window, its traffic lights drawn by the page; embedded in an
 // agent's side panel (`window.QUIET_MD_EMBED`) there are none, and it lines up as on PC.
 pub fn traffic_lights_w() -> f32 {
+    if frameless() { 12.0 } else if cfg!(any(target_os = "macos", target_family = "wasm")) { 92.0 } else { 12.0 }
+}
+
+/// Embedded in an agent's side panel (`window.QUIET_MD_EMBED`, web only): no window frame, so the
+/// sidebar's header buttons move to its left edge where the traffic lights would be.
+pub fn frameless() -> bool {
     #[cfg(target_family = "wasm")]
-    return if crate::web::embedded() { 12.0 } else { 92.0 };
+    return crate::web::embedded();
     #[cfg(not(target_family = "wasm"))]
-    return if cfg!(target_os = "macos") { 92.0 } else { 12.0 };
+    return false;
 }
 
 /// (font size, line height, margin top, margin bottom) per block.

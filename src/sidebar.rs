@@ -122,16 +122,19 @@ impl Workspace {
             .pl(px(theme::traffic_lights_w()))
             .pr(px(SB_X + 4.))
             .title_bar()
-            .child(div().flex_1())
+            .when(!theme::frameless(), |d| d.child(div().flex_1()))
             .children(crate::settings::update_pill(cx))
-            .child(div().flex_none().flex().items_center().gap(px(crate::app::HEADER_ACTIONS_GAP))
-                .child(first)
-                .child(crate::ui::header_icon("collapse-sidebar", "sidebar")
+            .child({
+                let toggle = crate::ui::header_icon("collapse-sidebar", "sidebar")
                     .tip(crate::settings::tr("收起侧栏", "Hide sidebar"), Some(crate::shortcuts::hint("workspace::ToggleSidebar", "⌘ + ]")))
                     .on_click(cx.listener(|w, _, _, cx| {
                         w.sidebar_open = false;
                         cx.notify();
-                    }))))
+                    }));
+                let row = div().flex_none().flex().items_center().gap(px(crate::app::HEADER_ACTIONS_GAP));
+                // frameless: at the left edge, the toggle first, where it waits when the sidebar is hidden
+                if theme::frameless() { row.child(toggle).child(first) } else { row.child(first).child(toggle) }
+            })
     }
 
     pub(crate) fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
