@@ -121,7 +121,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(28) {
+    match rng.below(29) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -278,6 +278,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
             format!("equation_on_leave({d:?}) = {}", c.equation_on_leave())
         }
         27 => vim_step(c, rng),
+        28 => group_step(c, rng),
         _ => {
             c.trailing_line();
             "trailing_line".into()
@@ -311,6 +312,40 @@ fn vim_step(c: &mut Core, rng: &mut Rng) -> String {
     }
     vim.handle_key(c, VimKey::named("escape"));
     format!("vim({keys:?})")
+}
+
+/// An edit group (Vim's one undo step for a command or an Insert): a few edits inside, maybe an
+/// undo among them, and the group undone and redone whole.
+fn group_step(c: &mut Core, rng: &mut Rng) -> String {
+    let before = c.doc.clone();
+    c.begin_group();
+    let mut names = vec![];
+    for _ in 0..1 + rng.below(4) {
+        if rng.chance(15) {
+            c.undo();
+            names.push("undo".to_string());
+            continue;
+        }
+        let s = *rng.pick(TEXTS);
+        match rng.below(4) {
+            0 => c.insert_text(s),
+            1 => c.enter(),
+            2 => c.backspace(),
+            _ => c.paste_text(rng.pick(PASTES)),
+        }
+        names.push(format!("edit({s:?})"));
+    }
+    c.end_group();
+    let undid = names.iter().any(|n| n == "undo");
+    if !undid && c.doc != before && rng.chance(50) {
+        // The group's edits are one step: one undo brings the document back.
+        let after = c.doc.clone();
+        c.undo();
+        assert!(unfolded(&c.doc) == unfolded(&before), "one undo after a group leaves {}", diff(&unfolded(&before), &unfolded(&c.doc)));
+        c.redo();
+        assert!(unfolded(&c.doc) == unfolded(&after), "redo after a group's undo");
+    }
+    format!("group[{}]", names.join(", "))
 }
 
 /// 画板: a random board block gets a changed scene (what leaving the

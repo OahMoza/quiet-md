@@ -443,6 +443,19 @@ pub struct Core {
     /// Where the caret last typed between a `$` / `$$` pair (#69): the pair
     /// becomes an equation once the caret leaves it (`equation_on_leave`).
     typed_in_equation: Option<Pos>,
+    /// An open edit group (`begin_group`): its edits are one undo step.
+    group: EditGroup,
+}
+
+/// Vim's undo unit (one command, or one Insert from the command that began it to Esc), however
+/// many checkpoints its edits take and however slowly it is typed: `Some(false)` open with no
+/// snapshot yet, `Some(true)` once its first checkpoint took one. A copy of the `Core` (another
+/// window taking this document) starts outside any group: its own edits must record their own.
+#[derive(Debug, Default)]
+struct EditGroup(Option<bool>);
+
+impl Clone for EditGroup {
+    fn clone(&self) -> Self { EditGroup(None) }
 }
 
 impl Core {
@@ -468,6 +481,7 @@ impl Core {
             notice: None,
             backspace_to_title: false,
             typed_in_equation: None,
+            group: EditGroup(None),
         }
     }
 
@@ -674,9 +688,10 @@ impl Core {
             Some((k, t, b)) if k == kind && kind != EditKind::Other && b == block
                 && (kind == EditKind::Equation || now.duration_since(t) < Duration::from_millis(700))
         );
-        if !coalesce {
+        if !coalesce && self.group.0 != Some(true) {
             self.push_undo(Snapshot::new(self.doc.clone(), self.sel));
         }
+        if self.group.0.is_some() { self.group.0 = Some(true); }
         self.last_edit = Some((kind, now, block));
         self.redo.clear();
         self.dirty = true;
@@ -689,6 +704,7 @@ impl Core {
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
+        if self.group.0.is_some() { self.group.0 = Some(false); }
         self.dirty = false;
         self.fix_selection();
     }
@@ -760,6 +776,18 @@ impl Core {
         self.last_edit = None;
     }
 
+    /// Opens an edit group (see `EditGroup`): the edits until `end_group` undo as one step.
+    /// Nothing when one is open already.
+    pub fn begin_group(&mut self) {
+        if self.group.0.is_none() { self.group.0 = Some(false); self.last_edit = None; }
+    }
+
+    /// Closes the edit group; the next edit starts a step of its own.
+    pub fn end_group(&mut self) {
+        self.group.0 = None;
+        self.last_edit = None;
+    }
+
     fn push_undo(&mut self, s: Snapshot) {
         self.undo.push_back(std::sync::Arc::new(s));
         let mut total: usize = self.undo.iter().map(|s| s.bytes).sum();
@@ -792,6 +820,8 @@ impl Core {
     pub fn undo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.undo.pop_back() else { return false };
+        // An open group's step is gone (or redone): what it edits next records its own.
+        if self.group.0.is_some() { self.group.0 = Some(false); }
         self.generation += 1;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
@@ -809,6 +839,7 @@ impl Core {
     pub fn redo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.redo.pop() else { return false };
+        if self.group.0.is_some() { self.group.0 = Some(false); }
         self.generation += 1;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
