@@ -985,7 +985,8 @@ fn fence(line: &str) -> Option<(char, usize, &str)> {
     let t = line.trim_start();
     let c = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let n = t.chars().take_while(|&x| x == c).count();
-    (n >= 3).then(|| (c, n, t[n..].trim()))
+    // (a backtick fence's info string has none: ``` ``x ``` is inline code, CommonMark)
+    (n >= 3 && !(c == '`' && t[n..].contains('`'))).then(|| (c, n, t[n..].trim()))
 }
 
 fn display_math(lines: &[&str]) -> Option<(Block, usize)> {

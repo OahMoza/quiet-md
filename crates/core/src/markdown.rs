@@ -1552,8 +1552,11 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         let mut x = if bare {
             body.to_string()
         } else if m.code {
-            let tick = if body.contains('`') { "``" } else { "`" };
-            format!("{tick}{body}{tick}")
+            // Longer than any run of backticks inside, set off by spaces where one is at an end.
+            let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+            let tick = "`".repeat(longest + 1);
+            let pad = if body.starts_with('`') || body.ends_with('`') { " " } else { "" };
+            format!("{tick}{pad}{body}{pad}{tick}")
         } else {
             // Embeds, and footnotes (`[^1]`, a definition's `[^1]:`), stay as written: escaped they would be text.
             static EMBED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"!\[\[[^\[\]\r\n]+\]\]|!\[[^\[\]\r\n]*\]\([^()\r\n]+\)|\[\^[^\[\]\^\\\s]+\]").unwrap());
@@ -2227,6 +2230,17 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: inline code of a backtick was written `` ````` ``, which reads
+    /// as a code fence; a line opening with three backticks and holding more read as one too.
+    #[test]
+    fn inline_code_with_backticks_reads_back() {
+        let doc = crate::docxml::parse("<title></title><p><code>`</code></p><p><code>``x</code> and <code>a```b</code></p><p><code>x`</code></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "`` ` ``\n\n``` ``x ``` and ````a```b````\n\n`` x` ``\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        assert_eq!(parse_file("```rust\nx\n```\n", "", None).blocks[0].kind, BlockKind::Code { lang: "Rust".into(), caption: None, wrap: false, show_code: false });
     }
 
     /// Found by the format fuzzer: spaces around a table cell's words were lost on reading.
