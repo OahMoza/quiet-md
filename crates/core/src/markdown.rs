@@ -327,12 +327,15 @@ impl Writer<'_> {
                         let mut t = t.text.clone();
                         let n = t.len();
                         t.update_marks(0..n, |m| m.bold = false);
-                        (format!(" {}", inline(&t, &mut |k| self.object_link(k))), rest)
+                        // (its spaces at the ends are none of it: a reader trims them)
+                        (format!(" {}", inline(&t, &mut |k| self.object_link(k)).trim()), rest)
                     }
                     _ => (String::new(), &b.children[..]),
                 };
-                // A body of one empty paragraph is no body (`> [!tip]` alone).
-                let body = if matches!(body, [only] if only.kind == BlockKind::Text && only.text.is_empty() && only.children.is_empty()) { String::new() } else { self.callout_body(body) };
+                // A body of one empty paragraph is no body (`> [!tip]` alone), with blocks Markdown
+                // has nothing for (written as nothing) too.
+                let body = self.callout_body(body);
+                let body = if body.trim() == BLANK { String::new() } else { body };
                 // `md` is the type and its folding sign: `[!tip]+`.
                 let (ty, fold) = match ty.strip_suffix(['+', '-']) { Some(t) => (t, &ty[t.len()..]), None => (ty.as_str(), "") };
                 let head = format!("[!{ty}]{fold}{title}");
@@ -2340,6 +2343,17 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: an Obsidian callout whose body was an empty paragraph and
+    /// blocks Markdown has nothing for was written with that paragraph, `> &nbsp;`, read back as
+    /// no body; one whose title started with a space had two after its type.
+    #[test]
+    fn an_obsidian_callouts_empty_body_and_title_read_back() {
+        let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"note+\"><datatable src=\"a.sqlite\" height=\"258\"/><p></p></callout><callout emoji=\"💡\" md-type=\"warning-\"><p><b> -</b></p></callout>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "> [!note]+\n\n> [!warning]- -\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: an empty equation was written `$$`, which read back as an
