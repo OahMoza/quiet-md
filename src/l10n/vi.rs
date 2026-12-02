@@ -1534,4 +1534,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("复制一份进来，原文件夹保持原样", "Sao chép vào; thư mục gốc giữ nguyên"),
     ("无法完成更新", "Không thể hoàn tất cập nhật"),
     ("下载新版本", "Tải xuống"),
+    ("移除画框", "Xóa khung"),
+    ("上下移动页面", "Chuyển trang lên/xuống"),
+    ("左右移动页面", "Chuyển trang trái/phải"),
+    ("压感", "Áp lực"),
+    ("恒定", "Cố định"),
+    ("可变", "Thay đổi"),
+    ("解除多边形", "Tách đa giác"),
+    ("样式已拷贝。", "Đã sao chép định dạng."),
 ];

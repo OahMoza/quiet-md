@@ -1579,4 +1579,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("前往", "Git"),
     ("后退", "Geri"),
     ("前进", "İleri"),
+    ("移除画框", "Çerçeveyi kaldır"),
+    ("上下移动页面", "Sayfayı yukarı/aşağı kaydır"),
+    ("左右移动页面", "Sayfayı sola/sağa kaydır"),
+    ("压感", "Basınç"),
+    ("恒定", "Sabit"),
+    ("可变", "Değişken"),
+    ("解除多边形", "Çokgeni kır"),
+    ("样式已拷贝。", "Stiller kopyalandı."),
 ];

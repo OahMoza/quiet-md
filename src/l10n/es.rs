@@ -1568,4 +1568,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("前往", "Ir"),
     ("后退", "Atrás"),
     ("前进", "Adelante"),
+    ("移除画框", "Quitar marco"),
+    ("上下移动页面", "Mover página hacia arriba/abajo"),
+    ("左右移动页面", "Mover página hacia la izquierda/derecha"),
+    ("压感", "Presión"),
+    ("恒定", "Constante"),
+    ("可变", "Variable"),
+    ("解除多边形", "Abrir polígono"),
+    ("样式已拷贝。", "Estilos copiados."),
 ];
