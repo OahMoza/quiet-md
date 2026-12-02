@@ -1617,10 +1617,11 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             else { out.push_str(&format!("[[{target}|{s}]]")); }
             continue;
         }
-        // Emphasis markers must hug the text: keep outer spaces outside.
-        let body = s.trim();
-        let mut lead = &s[..s.len() - s.trim_start().len()];
-        let trail = &s[s.trim_end().len()..];
+        // Emphasis markers must hug the text: keep outer spaces outside (code's are its own).
+        let own = m.code && !s.trim().is_empty();
+        let body = if own { s.as_str() } else { s.trim() };
+        let mut lead = if own { "" } else { &s[..s.len() - s.trim_start().len()] };
+        let trail = if own { "" } else { &s[s.trim_end().len()..] };
         if m.math {
             out.push_str(&s);
             continue;
@@ -1641,7 +1642,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             // Longer than any run of backticks inside, set off by spaces where one is at an end.
             let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
             let tick = "`".repeat(longest + 1);
-            let pad = if body.starts_with('`') || body.ends_with('`') { " " } else { "" };
+            // (a reader takes one space off each end where both have one)
+            let pad = if body.starts_with('`') || body.ends_with('`') || body.starts_with(' ') && body.ends_with(' ') { " " } else { "" };
             format!("{tick}{pad}{body}{pad}{tick}")
         } else {
             // Embeds, and footnotes (`[^1]`, a definition's `[^1]:`), stay as written: escaped they would be text.
@@ -2391,6 +2393,18 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: code's spaces at its ends were written outside it, as
+    /// emphasis's are, and the file was written afresh on saving untouched.
+    #[test]
+    fn codes_spaces_at_its_ends_are_its_own() {
+        let doc = crate::docxml::parse("<title></title><p>a<code> ``a</code>b <b><code> x </code></b> <code>y </code></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "a``` ``a```b **`  x  `** `y `\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        let src = "` ``a`b`` a_b_c\n";
+        assert_eq!(write_file_with(&parse_file(src, "t", None), "", &Options { original: Some(src), ..Default::default() }).text, src);
     }
 
     /// Found by the format fuzzer: a line starting with an equation, `$$y$$ words`, opened a
