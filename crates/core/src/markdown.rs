@@ -350,7 +350,7 @@ impl Writer<'_> {
                 }
                 None => String::new(),
             },
-            BlockKind::Table(t) => table(t, &mut |k| self.object_link(k)),
+            BlockKind::Table(t) => table(t, self.opts.file, &mut |k| self.object_link(k)),
             BlockKind::Grid | BlockKind::Column { .. } => self.blocks(&b.children),
             // An add-on block: Markdown has nothing for it.
             BlockKind::Countdown(_) => String::new(),
@@ -1370,11 +1370,13 @@ fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
     out
 }
 
-fn table(t: &Table, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
+fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
     let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
     let mut cell = |c: &TableCell| {
         let parts: Vec<String> = c.blocks.iter().map(|b| inline(&b.text, files)).filter(|s| !s.is_empty()).collect();
-        parts.join("<br>").replace('|', "\\|")
+        // A reader drops the spaces around a cell's words: a file holds them (`&#32;`).
+        let s = parts.join("<br>").replace('|', "\\|");
+        if file { hold_end(hold_lead(s, true)) } else { s }
     };
     let mut row = |r: &Vec<TableCell>| {
         let mut cells: Vec<String> = r.iter().map(&mut cell).collect();
@@ -2225,6 +2227,16 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: spaces around a table cell's words were lost on reading.
+    #[test]
+    fn spaces_around_a_cells_words_stay() {
+        let doc = crate::docxml::parse("<title></title><table><tbody><tr><td><p> </p></td><td><h4>\u{a0}</h4></td><td><p> x  y </p></td></tr></tbody></table>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "| &#32; | &#160; | &#32;x  y&#32; |\n| --- | --- | --- |\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        assert_eq!(export(&doc, &Options::default()).text, "|   | \u{a0} |  x  y  |\n| --- | --- | --- |\n");
+    }
+
     /// Found by the format fuzzer: a link whose words hold a bracket, written escaped, read the
     /// escaped bracket as the end of the words.
     #[test]
@@ -2367,11 +2379,11 @@ mod tests {
     fn exports_tables() {
         let cell = |s: &str| TableCell { blocks: vec![Block::text(s)], ..TableCell::empty() };
         let t = Table { col_widths: vec![], header_rows: 1, header_col: false, caption: None, rows: vec![vec![cell("a"), cell("b|c")], vec![cell("1")]] };
-        assert_eq!(table(&t, &mut |_| None), "| a | b\\|c |\n| --- | --- |\n| 1 |  |");
+        assert_eq!(table(&t, false, &mut |_| None), "| a | b\\|c |\n| --- | --- |\n| 1 |  |");
         // 表注写在表格上一行,与表格隔一个空行;公式仍是 $…$ 源码。
         let mut captioned = t.clone();
         captioned.caption = Some("材料 $x^2$".into());
-        assert_eq!(table(&captioned, &mut |_| None), "材料 $x^2$\n\n| a | b\\|c |\n| --- | --- |\n| 1 |  |");
+        assert_eq!(table(&captioned, false, &mut |_| None), "材料 $x^2$\n\n| a | b\\|c |\n| --- | --- |\n| 1 |  |");
         // Column alignment reads back from the delimiter row.
         let src = "| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |";
         let doc = parse_file(src, "t", None);
