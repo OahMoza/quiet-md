@@ -1587,20 +1587,13 @@ pub fn md_inline(s: &str) -> RichText {
         }
         // Bare URLs (they get links when drawn).
         if (c == 'h' || c == 'w') && !prev.is_some_and(|p| p.is_alphanumeric()) {
-            let l = rest.get(..8).unwrap_or(rest).to_ascii_lowercase();
-            if l.starts_with("https://") || l.starts_with("http://") || l.starts_with("www.") {
-                // (an escape ends it: `\~` after an address is the text's `~`, as the writer escapes it)
-                let escape = |k: usize| rest[k..].starts_with('\\') && rest[k + 1..].starts_with(|c: char| c.is_ascii_punctuation());
-                let end = rest.char_indices().find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k)).map_or(rest.len(), |(k, _)| k);
-                let url = rest[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
-                let host = url.splitn(2, "://").last().unwrap_or("");
-                if host.len() > 3 && host.contains('.') {
-                    flush(&mut plain, &mut out);
-                    let href = if l.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
-                    out.push(url, Marks { link: Some(href), ..Marks::default() });
-                    i += url.len();
-                    continue;
-                }
+            if let Some(n) = bare_url(rest) {
+                let url = &rest[..n];
+                flush(&mut plain, &mut out);
+                let href = if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
+                out.push(url, Marks { link: Some(href), ..Marks::default() });
+                i += n;
+                continue;
             }
         }
         if let Some(body) = rest.strip_prefix("<u>") && let Some(end) = find_u_close(body).filter(|&e| e > 0) {
@@ -1808,6 +1801,18 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
         return None;
     }
     Some((&s[1..close], url, close + 1 + 1 + end + 1))
+}
+
+/// The length of the bare address `s` starts with, as read in a line's words (`https://…`, `www.…`).
+pub(crate) fn bare_url(s: &str) -> Option<usize> {
+    let l = s.get(..8).unwrap_or(s).to_ascii_lowercase();
+    if !(l.starts_with("https://") || l.starts_with("http://") || l.starts_with("www.")) { return None }
+    // (an escape ends it: `\~` after an address is the text's `~`, as the writer escapes it)
+    let escape = |k: usize| s[k..].starts_with('\\') && s[k + 1..].starts_with(|c: char| c.is_ascii_punctuation());
+    let end = s.char_indices().find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k)).map_or(s.len(), |(k, _)| k);
+    let url = s[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
+    let host = url.splitn(2, "://").last().unwrap_or("");
+    (host.len() > 3 && host.contains('.')).then_some(url.len())
 }
 
 /// `【label】(url)` or `【label】（url）` at the start of `s`.

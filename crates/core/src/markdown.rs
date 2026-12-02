@@ -1550,6 +1550,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     let mut out = String::new();
     // (the spaces the last run kept outside its markers, to take back in when the next goes on with them)
     let mut held = 0;
+    // (where a bare address was written, and its link)
+    let mut bare_at: Option<(usize, String)> = None;
     for (m, s) in runs {
         if s.is_empty() {
             continue;
@@ -1642,7 +1644,15 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             }
             break;
         }
+        // A bare address the words after would run on from is written as a link (`[…](…)`).
+        // (one the run's spaces end, or that is no longer last, is as it was)
+        if let Some((at, href)) = bare_at.take() && out.get(at..).is_some_and(|u| crate::paste::bare_url(u) == Some(u.len()))
+            && crate::paste::bare_url(&format!("{}{lead}{x}", &out[at..])) != Some(out.len() - at) {
+            let url = out.split_off(at);
+            out.push_str(&format!("[{}]({})", escape(&url), href.replace(' ', "%20").replace(')', "%29")));
+        }
         out.push_str(lead);
+        if bare && x == body { bare_at = Some((out.len(), m.link.clone().unwrap_or_default())) }
         out.push_str(&x);
         out.push_str(trail);
         held = trail.len();
@@ -2283,6 +2293,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: a bare address with words right after it that it would run on
+    /// into (`#**$**`, `*Z*`) read back longer.
+    #[test]
+    fn an_address_the_words_after_would_run_into_is_a_link() {
+        let doc = crate::docxml::parse("<title></title><p><a href=\"http://a.b/c?d=1&amp;e=2#\">http://a.b/c?d=1&amp;e=2#</a><b>$</b> x <a href=\"http://a.b/c\">http://a.b/c</a><em>Z</em> <a href=\"http://a.b/d\">http://a.b/d</a>, <a href=\"http://a.b/e_f\">http://a.b/e_f</a> y</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "[http://a.b/c?d=1&e=2#](http://a.b/c?d=1&e=2#)**$** x [http://a.b/c](http://a.b/c)*Z* http://a.b/d, http://a.b/e_f y\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
     }
 
     /// Found by the format fuzzer: an item whose only child Markdown has nothing for was followed
