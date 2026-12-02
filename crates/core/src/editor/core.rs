@@ -4945,7 +4945,8 @@ mod tests {
         assert_eq!(c.equation_source(p).as_deref(), Some("x^2+1"));
         assert_eq!(c.sel, Selection::caret(Pos::new(b, 2 + EQUATION.len())));
         let after = xml(&c);
-        assert!(after.contains("<p>a <latex>x^2+1</latex> b</p>"), "{after}");
+        // (bold like the text it was: its first run's marks, links and code aside)
+        assert!(after.contains("<p>a <b><latex>x^2+1</latex></b> b</p>"), "{after}");
         // Markdown keeps it as `$...$`, and reads it back as the same equation.
         let md = crate::markdown::write_file(&c.doc, "", None);
         assert!(md.contains("a $x^2+1$ b"), "{md}");

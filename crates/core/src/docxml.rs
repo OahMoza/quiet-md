@@ -1114,20 +1114,20 @@ fn write_inline(t: &RichText, s: &mut String) {
         }
     };
     for (range, m) in t.spans() {
-        if let Some(obj) = &m.inline {
-            close_to(&mut stack, 0, s);
-            // Adjacent identical objects share one run.
-            for _ in t.text[range].chars() {
-                s.push_str(&obj.xml);
-            }
-            continue;
-        }
+        // An object in bold, a link, ... sits inside those tags as text does (they read back so).
         let want = wrappers(m);
         let keep = stack.iter().zip(&want).take_while(|(a, b)| a == b).count();
         close_to(&mut stack, keep, s);
         for w in &want[keep..] {
             s.push_str(&w.0);
             stack.push(w.clone());
+        }
+        if let Some(obj) = &m.inline {
+            // Adjacent identical objects share one run.
+            for _ in t.text[range].chars() {
+                s.push_str(&obj.xml);
+            }
+            continue;
         }
         let mut first = true;
         for part in t.text[range].split('\n') {
@@ -1453,6 +1453,17 @@ mod tests {
     }
 
     /// A cell's 垂直对齐 is one of the four kept; anything else is not read.
+    /// Found by the format fuzzer: an equation made bold with its text (or linked, colored)
+    /// lost that on save, though `<b><latex>` reads as a bold equation.
+    #[test]
+    fn marks_on_an_inline_object_are_written() {
+        let x = "<title></title>\n<p><b>a<latex>x^2</latex></b><a href=\"https://a.com\"><span text-color=\"red\"><footnote-ref id=\"1\"/></span></a></p>\n";
+        let doc = parse(x).unwrap();
+        let ms: Vec<_> = doc.blocks[0].text.runs.iter().map(|r| (r.marks.bold, r.marks.link.is_some(), r.marks.inline.is_some())).collect();
+        assert_eq!(ms, [(true, false, false), (true, false, true), (false, true, true)]);
+        assert_eq!(serialize(&doc), x.replace("<a href=\"https://a.com\"><span text-color=\"red\">", "<span text-color=\"red\"><a href=\"https://a.com\">").replace("</span></a>", "</a></span>"));
+    }
+
     #[test]
     fn unknown_vertical_align_is_not_read() {
         let cell = |v: &str| {
