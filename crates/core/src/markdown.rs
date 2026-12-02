@@ -1639,6 +1639,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         // (an address with `)` in it, as written in a link, `%29`, is the same address)
         let bare = m.link.as_ref().map(|url| url.replace("%29", ")")).is_some_and(|url| !m.code && !body.contains(char::is_whitespace)
             && (url == body && (body.starts_with("https://") || body.starts_with("http://")) || body.starts_with("www.") && url == format!("https://{body}")));
+        // (an address in it written as a link: no words of one after for the next run to look at)
+        let mut wrapped = false;
         let mut x = if bare {
             body.to_string()
         } else if m.code {
@@ -1656,7 +1658,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             // `[^1](x)` would read back as a link: that one is escaped.
             for span in EMBED.find_iter(body).filter(|m| !(m.as_str().starts_with("[^") && body[m.end()..].starts_with('('))) {
                 escaped.push_str(&escape_in(&line, at + lead.len() + end..at + lead.len() + span.start()));
-                let _ = run_on(&mut escaped, 0, span.as_str());
+                wrapped |= run_on(&mut escaped, 0, span.as_str()).is_some();
                 escaped.push_str(span.as_str());
                 end = span.end();
             }
@@ -1707,7 +1709,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             break;
         }
         let from = run_on(&mut out, from, &format!("{lead}{x}")).unwrap_or(from);
-        if !(m.code || m.link.is_some() && !bare) { last_at = from.min(out.len()) }
+        if !(m.code || m.link.is_some() && !bare || wrapped) { last_at = from.min(out.len()) }
         out.push_str(lead);
         out.push_str(&x);
         out.push_str(trail);
@@ -2648,6 +2650,7 @@ mod tests {
             ("http://a.b/c?d=1&amp;e=2<a href=\"https://a.com\"><code>=</code></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2)[`=`](https://a.com)\n"), ("http://a.b/c <b>x</b>", "http://a.b/c **x**\n"),
             // (in emphasis going on, before a footnote)
             ("<em>http://a.b/c^|<del>-</del></em>", "*[http://a.b/c^|](http://a.b/c^|)~~-~~*\n"), ("http://a.b/c2a<footnote-ref id=\"note\"/>", "[http://a.b/c2a](http://a.b/c2a)[^note]\n"),
+            ("http://a.b/c2a<footnote-ref id=\"1\"/><b>x</b>", "[http://a.b/c2a](http://a.b/c2a)[^1]**x**\n"),
             // (punctuation after it is none of it; one in a link before is no address in words)
             ("http://a.b/c?d=1&amp;e=2)<a href=\"../工作/周报.xml\"><u>=</u></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2))[<u>=</u>](../工作/周报.xml)\n"),
             ("<a href=\"https://a.com/?x=1&amp;y=2\">.</a>http://a.b/c?d=1&amp;e=2&amp;<a href=\"https://a.com/\"><b>x</b></a>", "[.](https://a.com/?x=1&y=2)[http://a.b/c?d=1&e=2&](http://a.b/c?d=1&e=2&)[**x**](https://a.com/)\n"),
