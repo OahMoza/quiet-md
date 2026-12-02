@@ -1485,9 +1485,16 @@ fn hold_start(s: String) -> String {
 }
 
 fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for (i, c) in s.char_indices() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&s[i..]).is_some() {
+    escape_in(s, 0..s.len())
+}
+
+/// `escape` for `line[r]`, with the words around it in the line.
+fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
+    let mut out = String::with_capacity(r.len());
+    for (i, c) in line[r.clone()].char_indices().map(|(i, c)| (r.start + i, c)) {
+        // (a `$` only where it would open an equation: money stays as typed)
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some()
+            || c == '$' && crate::paste::math_at(line[..i].chars().last(), &line[i..]).is_some() {
             out.push('\\');
         }
         out.push(c);
@@ -1553,7 +1560,12 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     let mut held_next = 0;
     // (where a bare address was written, and its link)
     let mut bare_at: Option<(usize, String)> = None;
+    // (the line's words, for what they hold across runs: an equation's `$`s)
+    let line: String = runs.iter().map(|(_, s)| s.as_str()).collect();
+    let mut off = 0;
     for (m, s) in runs {
+        let at = off;
+        off += s.len();
         // (only just after it: a run written other than below keeps none)
         let mut held = std::mem::take(&mut held_next);
         if s.is_empty() {
@@ -1598,11 +1610,11 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             let mut end = 0;
             // `[^1](x)` would read back as a link: that one is escaped.
             for span in EMBED.find_iter(body).filter(|m| !(m.as_str().starts_with("[^") && body[m.end()..].starts_with('('))) {
-                escaped.push_str(&escape(&body[end..span.start()]));
+                escaped.push_str(&escape_in(&line, at + lead.len() + end..at + lead.len() + span.start()));
                 escaped.push_str(span.as_str());
                 end = span.end();
             }
-            escaped.push_str(&escape(&body[end..]));
+            escaped.push_str(&escape_in(&line, at + lead.len() + end..at + lead.len() + body.len()));
             escaped
         };
         if m.underline {
@@ -2297,6 +2309,17 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: words like an equation, `$…$`, read back as one.
+    #[test]
+    fn words_like_an_equation_stay_words() {
+        let doc = crate::docxml::parse("<title></title><ol><li><em>$http://a.b/c?d=1&amp;e=2]1.$</em> $x$ costs $5 and $$y$$</li></ol>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "1. *\\$http://a.b/c?d=1&e=2\\]1.$* \\$x$ costs $5 and \\$$y$$\n");
+        // (the address gets its link, as any in words)
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        assert!(!crate::docxml::serialize(&parse_file(&md, "", None)).contains("<latex"));
     }
 
     /// Found by the format fuzzer: a run written apart (spaces alone, a wiki link) after one that

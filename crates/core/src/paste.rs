@@ -1411,6 +1411,28 @@ fn is_boundary(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace() || "，。；：！？、）】》”’".contains(c))
 }
 
+/// The equation `rest` starts with (after `prev`), read as one in a line's words: its delimiter's
+/// length and its source's.
+pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> {
+    if !math_boundary(prev) { return None }
+    for delim in ["$$", "$"] {
+        if !rest.starts_with(delim) || rest[delim.len()..].starts_with('$') {
+            continue;
+        }
+        let body = &rest[delim.len()..];
+        let Some(end) = body.find(delim) else { continue };
+        let inner = &body[..end];
+        let after = body[end + delim.len()..].chars().next();
+        // A lone number after `$` is money; operators make it math.
+        let digit = delim == "$" && inner.starts_with(|c: char| c.is_ascii_digit()) && !is_numeric_math(inner);
+        if digit || inner.trim().is_empty() || inner.starts_with(' ') || !math_boundary(after) || after == Some('$') {
+            continue;
+        }
+        return Some((delim.len(), end));
+    }
+    None
+}
+
 fn math_boundary(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation() || "，。；：！？、（）【】《》“”‘’".contains(c))
 }
@@ -1503,30 +1525,11 @@ pub fn md_inline(s: &str) -> RichText {
             continue;
         }
         // Equations: `$$x$$` and `$x$` with whitespace/line boundaries.
-        if c == '$' && math_boundary(prev) {
-            let mut done = false;
-            for delim in ["$$", "$"] {
-                if !rest.starts_with(delim) || rest[delim.len()..].starts_with('$') {
-                    continue;
-                }
-                let body = &rest[delim.len()..];
-                let Some(end) = body.find(delim) else { continue };
-                let inner = &body[..end];
-                let after = body[end + delim.len()..].chars().next();
-                // A lone number after `$` is money; operators make it math.
-                let digit = delim == "$" && inner.starts_with(|c: char| c.is_ascii_digit()) && !is_numeric_math(inner);
-                if digit || inner.trim().is_empty() || inner.starts_with(' ') || !math_boundary(after) || after == Some('$') {
-                    continue;
-                }
-                flush(&mut plain, &mut out);
-                out.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(markdown_equation_source(inner)))), ..Marks::default() });
-                i += delim.len() * 2 + end;
-                done = true;
-                break;
-            }
-            if done {
-                continue;
-            }
+        if c == '$' && let Some((n, end)) = math_at(prev, rest) {
+            flush(&mut plain, &mut out);
+            out.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(markdown_equation_source(&rest[n..n + end])))), ..Marks::default() });
+            i += n * 2 + end;
+            continue;
         }
         if let Some(body) = rest.strip_prefix("![[") && let Some((inner, _)) = body.split_once("]]")
             && !inner.contains(['[', ']', '\n']) {
