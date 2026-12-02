@@ -1598,15 +1598,14 @@ pub fn md_inline(s: &str) -> RichText {
             continue;
         }
         // Bare URLs (they get links when drawn).
-        if (c == 'h' || c == 'w') && !prev.is_some_and(|p| p.is_alphanumeric()) {
-            if let Some(n) = bare_url(rest) {
-                let url = &rest[..n];
-                flush(&mut plain, &mut out);
-                let href = if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
-                out.push(url, Marks { link: Some(href), ..Marks::default() });
-                i += n;
-                continue;
-            }
+        if (c == 'h' || c == 'w') && !prev.is_some_and(|p| p.is_alphanumeric())
+            && let Some(n) = bare_url(rest) {
+            let url = &rest[..n];
+            flush(&mut plain, &mut out);
+            let href = if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
+            out.push(url, Marks { link: Some(href), ..Marks::default() });
+            i += n;
+            continue;
         }
         if let Some(body) = rest.strip_prefix("<u>") && let Some(end) = find_u_close(body).filter(|&e| e > 0) {
             flush(&mut plain, &mut out);
@@ -1797,7 +1796,7 @@ fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
         if at > 0 && (b[at - 1] != ch || escaped(b, at - 1)) {
             if len == n { return Some(at); }
             let opens = s[at + len..].chars().next().is_some_and(|c| !c.is_whitespace());
-            if (1..=3).contains(&(len - n)) && opens && ((n + len) % 3 != 0 || n % 3 == 0 && len % 3 == 0) { return Some(at); }
+            if (1..=3).contains(&(len - n)) && opens && (!(n + len).is_multiple_of(3) || n.is_multiple_of(3) && len.is_multiple_of(3)) { return Some(at); }
         }
         from = at + len.max(1);
     }

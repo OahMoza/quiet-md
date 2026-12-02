@@ -1724,9 +1724,9 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
 /// read, written as a link, `[…](…)`, to end where it does.
 fn run_on(out: &mut String, from: usize, next: &str) -> Option<usize> {
     let start = (out.len() - (out.len() - out.trim_end_matches(|c: char| !c.is_whitespace()).len())).max(from);
-    let Some((p, n)) = out.get(start..).into_iter().flat_map(|w| w.char_indices()).map(|(p, _)| start + p)
+    let (p, n) = out.get(start..).into_iter().flat_map(|w| w.char_indices()).map(|(p, _)| start + p)
         .filter(|&p| !out[..p].ends_with(char::is_alphanumeric))
-        .find_map(|p| crate::paste::bare_url(&out[p..]).filter(|&n| out[p + n..].chars().all(|c| ".,;:!?)]}*_~".contains(c))).map(|n| (p, n))) else { return None };
+        .find_map(|p| crate::paste::bare_url(&out[p..]).filter(|&n| out[p + n..].chars().all(|c| ".,;:!?)]}*_~".contains(c))).map(|n| (p, n)))?;
     if crate::paste::bare_url(&format!("{}{next}", &out[p..])) == Some(n) { return None }
     let rest = out.split_off(p + n);
     let url = out.split_off(p);
