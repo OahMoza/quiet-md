@@ -1097,7 +1097,8 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
         }
         // An item's marker alone is an empty item (where a file ends, nothing follows it), though
         // not right under a paragraph's line, which it can't interrupt (CommonMark).
-        let after_block = i == 0 || lines[i - 1].trim().is_empty() || list_item(lines[i - 1]).is_some() || empty_item(lines[i - 1]).is_some();
+        // (an item's own lines before it, its children, are no paragraph of this list's)
+        let after_block = i == 0 || last_list || lines[i - 1].trim().is_empty() || list_item(lines[i - 1]).is_some() || empty_item(lines[i - 1]).is_some();
         if let Some((marker, col, content)) = list_item(line).or_else(|| empty_item(line).filter(|_| after_block)).filter(|(m, _, c)| {
             let todo = item_todo(c).is_some();
             !(todo && off.todo || !todo && matches!(m, Marker::Bullet) && off.bullet || !todo && matches!(m, Marker::Ordered(_)) && off.ordered)

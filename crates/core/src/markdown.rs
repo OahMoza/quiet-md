@@ -2323,6 +2323,17 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: an empty item after one with children read back as a paragraph
+    /// line, `-` (an empty item can't interrupt a paragraph, but those lines were the item's).
+    #[test]
+    fn an_empty_item_after_one_with_children_stays_an_item() {
+        let doc = crate::docxml::parse("<title></title><ul><li><p></p><p></p></li><li></li></ul>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- \n    &nbsp;\n-\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        assert_eq!(parse_file("a\n-\n", "", None).blocks[1].kind, BlockKind::Text);
+    }
+
     /// Found by the format fuzzer: emphasised spaces alone between two runs of the same emphasis
     /// (code, then an address) were written outside it, the emphasis closed and opened again.
     #[test]
