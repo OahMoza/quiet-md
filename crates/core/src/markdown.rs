@@ -349,7 +349,8 @@ impl Writer<'_> {
             }
             BlockKind::Image { src, caption, width: Some(w), .. } if self.opts.in_place => {
                 let attr = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
-                let alt = caption.as_deref().filter(|c| !c.is_empty()).map(|c| format!(" alt=\"{}\"", attr(c))).unwrap_or_default();
+                // (`alt`'s spaces at its ends are the attribute's, not words: a reader trims them)
+                let alt = caption.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(|c| format!(" alt=\"{}\"", attr(c))).unwrap_or_default();
                 format!("<img src=\"{}\"{alt} width=\"{}\">", attr(&self.keep(src, true)), w.round())
             }
             BlockKind::Image { src, caption, .. } if self.opts.in_place => {
@@ -2294,6 +2295,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: a sized picture's caption with spaces at an end was written so
+    /// in `alt`, which reads back without them.
+    #[test]
+    fn a_pictures_alt_is_written_trimmed() {
+        let doc = crate::docxml::parse("<title></title><img href=\"pics/a.jpg\" width=\"330\" caption=\"  =$\"/><img href=\"pics/a.jpg\" width=\"330\" caption=\" \"/>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "<img src=\"pics/a.jpg\" alt=\"=$\" width=\"330\">\n\n<img src=\"pics/a.jpg\" width=\"330\">\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: emphasis around code holding its delimiter ended inside the code.
