@@ -280,6 +280,10 @@ impl Writer<'_> {
         let lone = (b.kind == BlockKind::Text && b.align == Align::Center && b.text.text.chars().count() == 1)
             .then(|| b.text.spans().next().and_then(|(_, m)| m.inline.as_ref().and_then(Inline::equation).map(str::to_string))).flatten();
         let text = match lone { Some(src) => format!("$$\n{src}\n$$"), None => text };
+        let text = match &b.kind {
+            BlockKind::Text | BlockKind::Heading { .. } | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } if self.opts.file => hold_lead(text, b.kind != BlockKind::Text),
+            _ => text,
+        };
         // A paragraph or item whose words open like another block would read back as that block.
         let text = if matches!(b.kind, BlockKind::Text | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }) { hold_start(text) } else { text };
         match &b.kind {
@@ -1422,6 +1426,15 @@ fn hold_end(s: String) -> String {
     }
 }
 
+/// `s` with the spaces and tabs it starts with as character references where a reader drops
+/// them: all of them after a heading's or an item's marker (`all`), a paragraph's tabs (its
+/// spaces a file keeps).
+fn hold_lead(s: String, all: bool) -> String {
+    let n = s.len() - s.trim_start_matches([' ', '\t']).len();
+    if n == 0 || !all && !s[..n].contains('\t') { return s }
+    format!("{}{}", s[..n].chars().map(|c| format!("&#{};", c as u32)).collect::<String>(), &s[n..])
+}
+
 /// `s` (a block's text as written) with what would open another block at
 /// its start escaped: `# `, `> `, `- `, `+ `, `1. `, `1) `, `---`.
 fn hold_start(s: String) -> String {
@@ -2184,6 +2197,18 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: spaces and tabs a heading, an item or (tabs) a paragraph
+    /// starts with were dropped on reading, or a tab read as a space.
+    #[test]
+    fn leading_spaces_and_tabs_stay() {
+        let doc = crate::docxml::parse("<title></title><p>\t&amp;</p><p>   lead</p><h2> 中</h2><ul><li>  </li><li>\t a</li></ul><checkbox done=\"false\">  x</checkbox><blockquote><p>\tq</p></blockquote>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "&#9;&\n\n   lead\n\n## &#32;中\n\n- &#32;&#32;\n- &#9;&#32;a\n- [ ] &#32;&#32;x\n\n> &#9;q\n");
+        let back = parse_file(&md, "", None);
+        assert_eq!(crate::docxml::serialize(&back), crate::docxml::serialize(&doc));
+        assert_eq!(write_file_with(&back, "", &Options { original: Some(&md), ..Default::default() }).text, md);
     }
 
     /// Found by the format fuzzer: an empty heading, written `### `, read back as a paragraph
