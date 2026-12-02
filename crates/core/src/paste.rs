@@ -1224,7 +1224,9 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
 /// `![alt](src "title")` filling the whole line: its alt and src.
 fn image_line(s: &str) -> Option<(&str, &str)> {
     let rest = s.strip_prefix("![")?;
-    let (alt, tail) = rest.split_once("](")?;
+    // (the first `](` not escaped: `\]` is the alt's own bracket, as the writer escapes it)
+    let at = rest.match_indices("](").map(|(k, _)| k).find(|&k| !escaped(rest.as_bytes(), k))?;
+    let (alt, tail) = (&rest[..at], &rest[at + 2..]);
     let inner = tail.strip_suffix(')')?;
     let src = inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a);
     let src = src.trim_start_matches('<').trim_end_matches('>');

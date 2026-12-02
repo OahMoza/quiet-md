@@ -2323,6 +2323,15 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: a picture's caption with `](` in it, escaped, ended its alt there.
+    #[test]
+    fn a_pictures_caption_may_hold_brackets() {
+        let doc = crate::docxml::parse("<title></title><img path=\"/lib/.assets/a b.png\" caption=\"]((\" align=\"left\"/>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "![\\]((](/lib/.assets/a%20b.png)\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
     /// Found by the format fuzzer: an empty item after one with children read back as a paragraph
     /// line, `-` (an empty item can't interrupt a paragraph, but those lines were the item's).
     #[test]
