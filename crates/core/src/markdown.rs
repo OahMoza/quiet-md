@@ -614,7 +614,8 @@ pub fn resolve_present(blocks: &mut [Block], dir: &Path) {
 
 /// A callout's first paragraph that is its `[!type] title`: a line all in bold.
 fn callout_title(b: &Block) -> bool {
-    b.kind == BlockKind::Text && b.children.is_empty() && !b.text.text.trim().is_empty() && !b.text.text.contains('\n') && b.text.spans().all(|(_, m)| m.bold && m.inline.is_none())
+    // (an object in it, written as its words, is so read back: no object keeps it from being one)
+    b.kind == BlockKind::Text && b.children.is_empty() && !b.text.text.trim().is_empty() && !b.text.text.contains('\n') && b.text.spans().all(|(_, m)| m.bold)
 }
 
 /// `text` sizes a picture Obsidian's way somewhere (`![alt|300](…)`).
@@ -2401,6 +2402,17 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"warning-\"><datatable src=\"a.sqlite\" height=\"258\"/><p><a href=\"https://a.com/\"><b>'</b></a></p></callout>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: an Obsidian callout's first line all in bold with an object in
+    /// it (a citation, written as its words) was written as its body, and as its title the next
+    /// time, read back as words.
+    #[test]
+    fn a_callouts_bold_first_line_with_an_object_is_its_title() {
+        let doc = crate::docxml::parse("<title></title><callout emoji=\"📌\" md-type=\"tip\"><p><b><cite type=\"doc\" doc-id=\"doc-1\" file-type=\"docx\">`</cite> <latex>x</latex></b></p></callout>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "> [!tip] \\` $x$\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
