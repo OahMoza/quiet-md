@@ -322,19 +322,22 @@ impl Writer<'_> {
             BlockKind::Quote => indent(&self.blocks(&b.children), "> "),
             // Read from `> [!tip]+ 标题`: written so again, a bold first paragraph its title.
             BlockKind::Callout { md: Some(ty), .. } => {
-                let (title, body) = match b.children.split_first() {
-                    Some((t, rest)) if callout_title(t) => {
+                // (the first block written, as read back: blocks Markdown has nothing for are none)
+                let first = b.children.iter().position(|c| !self.pieces(std::slice::from_ref(c)).is_empty());
+                let (title, body) = match first.map(|k| (k, &b.children[k])) {
+                    Some((k, t)) if callout_title(t) => {
                         let mut t = t.text.clone();
                         let n = t.len();
                         t.update_marks(0..n, |m| m.bold = false);
+                        let rest: Vec<Block> = b.children.iter().enumerate().filter(|&(i, _)| i != k).map(|(_, c)| c.clone()).collect();
                         // (its spaces at the ends are none of it: a reader trims them)
                         (format!(" {}", inline(&t, &mut |k| self.object_link(k)).trim()), rest)
                     }
-                    _ => (String::new(), &b.children[..]),
+                    _ => (String::new(), b.children.clone()),
                 };
                 // A body of one empty paragraph is no body (`> [!tip]` alone), with blocks Markdown
                 // has nothing for (written as nothing) too.
-                let body = self.callout_body(body);
+                let body = self.callout_body(&body);
                 let body = if body.trim() == BLANK { String::new() } else { body };
                 // `md` is the type and its folding sign: `[!tip]+`.
                 let (ty, fold) = match ty.strip_suffix(['+', '-']) { Some(t) => (t, &ty[t.len()..]), None => (ty.as_str(), "") };
@@ -2364,6 +2367,11 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"note+\"><datatable src=\"a.sqlite\" height=\"258\"/><p></p></callout><callout emoji=\"💡\" md-type=\"warning-\"><p><b> -</b></p></callout>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!note]+\n\n> [!warning]- -\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        // a bold paragraph first after such blocks is its title, as read back
+        let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"warning-\"><datatable src=\"a.sqlite\" height=\"258\"/><p><a href=\"https://a.com/\"><b>'</b></a></p></callout>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
