@@ -11,7 +11,9 @@
 ## Tab 顺序
 
 - 窗口根（`focus::root`）接住没人用的 Tab / ⇧Tab，按绘制顺序走：侧栏、顶栏、正文。编辑器自己用 Tab（缩进），表格用 Tab 在单元格之间走，带 `tab_events` 的输入框自己处理；这些地方的 Tab 不会被拿走。
-- 进 Tab 顺序的：`Button`（不含禁用的）、`TextField`、编辑器本身、键盘菜单里的行（只用方向键走，不在 Tab 顺序里）。
+- 进 Tab 顺序的：`Button`、`Toggle`、`Swatch`（都不含禁用的）、挂了 `on_change` 的 `Slider`、`TextField`、编辑器本身；键盘菜单里的行只用方向键走，不在 Tab 顺序里。
+- 一组单选（`ToggleGroup`，照 Radix 的 RovingFocusGroup）只占一个 Tab 停靠点：按下的那个，没有就第一个。← → ↑ ↓ 在组内绕圈走，Home / End 到两头，↩ / 空格按下；`on_move` 的组（RadioGroup，画板工具栏）方向键走到哪个就选哪个。焦点句柄由组持有（`focus::control_with`）。
+- `Slider`（`on_change`）：← ↓ / → ↑ 一步、⇧ 加方向键和 PageUp / PageDown 十步、Home / End 到两端（Radix Slider）；焦点环画成滑块的光晕。
 
 ## 对话框（focus trap）
 
