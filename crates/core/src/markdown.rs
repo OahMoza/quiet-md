@@ -2393,6 +2393,16 @@ mod tests {
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
+    /// Found by the format fuzzer: a line starting with an equation, `$$y$$ words`, opened a
+    /// display equation that went on to a line ending in `$$` further down, taking all between.
+    #[test]
+    fn an_equation_in_a_line_of_words_opens_no_display_one() {
+        let src = "$$y$$ 红\n\n* a\n\n> b $$y$$\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks.len(), 3);
+        assert_eq!(write_file_with(&doc, "", &Options { original: Some(src), ..Default::default() }).text, src);
+    }
+
     /// Found by the format fuzzer: words typed after a display equation (an equation of several
     /// lines) were written after its closing `$$`, which then closed nothing: the equation read
     /// back as words.
