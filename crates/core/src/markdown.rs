@@ -301,7 +301,13 @@ impl Writer<'_> {
         let text = if matches!(b.kind, BlockKind::Text | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }) { hold_start(text) } else { text };
         match &b.kind {
             BlockKind::Text => nested(self, text),
-            BlockKind::Heading { level, .. } => nested(self, format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize))),
+            BlockKind::Heading { level, .. } => {
+                // `#`s at its end after a space (or alone) would be the heading's closing ones: escaped.
+                let mut text = text;
+                let words = text.trim_end_matches('#').len();
+                if words < text.len() && (words == 0 || text[..words].ends_with([' ', '\t'])) { text.insert(words, '\\') }
+                nested(self, format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize)))
+            }
             BlockKind::Bullet => nested(self, format!("- {text}")),
             BlockKind::Ordered { .. } => nested(self, format!("{seq}. {text}")),
             BlockKind::Todo { done } => nested(self, format!("- [{}] {text}", if *done { "x" } else { " " })),
@@ -2313,6 +2319,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: a heading's words ending in `#`s after a space, or only `#`s,
+    /// read back without them, as its closing `#`s.
+    #[test]
+    fn a_headings_closing_hashes_are_its_words() {
+        let doc = crate::docxml::parse("<title></title><h5>#</h5><h2>a #</h2><h3>C#</h3><h1>a ##</h1>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "##### \\#\n\n## a \\#\n\n### C#\n\n# a \\##\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
     }
 
     /// Found by the format fuzzer: an underline ending in a backslash (`\\`) was taken for an
