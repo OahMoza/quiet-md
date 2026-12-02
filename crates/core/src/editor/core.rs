@@ -2301,10 +2301,7 @@ impl Core {
         if ids.iter().any(|id| self.path(*id).is_none_or(|p| tp.starts_with(&p))) {
             return false;
         }
-        // Only text blocks and the containers a drop can open hold children.
-        if place == DropPlace::FirstChild
-            && !self.kind_of(target).is_some_and(|k| k.nests() || matches!(k, BlockKind::Quote | BlockKind::Callout { .. } | BlockKind::Column { .. }))
-        {
+        if place == DropPlace::FirstChild && !self.holds_dropped(target) {
             return false;
         }
         let before = self.doc.blocks.clone();
@@ -2335,6 +2332,11 @@ impl Core {
             self.sel = Selection::caret(self.sel.head);
         }
         true
+    }
+
+    /// Only text blocks and the containers a drop can open hold children.
+    fn holds_dropped(&self, id: BlockId) -> bool {
+        self.kind_of(id).is_some_and(|k| k.nests() || matches!(k, BlockKind::Quote | BlockKind::Callout { .. } | BlockKind::Column { .. }))
     }
 
     /// Side drops accept a single image and a root image or an existing grid column.
@@ -2383,11 +2385,13 @@ impl Core {
         true
     }
 
-    /// New blocks (dropped files) placed relative to `target`, as one edit.
+    /// New blocks (dropped files) placed relative to `target`, as one edit; into one
+    /// that holds no children (a picture, code), after it.
     pub fn insert_blocks_at(&mut self, blocks: Vec<Block>, target: BlockId, place: DropPlace) {
         if blocks.is_empty() || self.path(target).is_none() {
             return;
         }
+        let place = if place == DropPlace::FirstChild && !self.holds_dropped(target) { DropPlace::After } else { place };
         self.checkpoint(EditKind::Other);
         match place {
             DropPlace::Before => blocks.into_iter().for_each(|b| self.insert_before(target, b)),
@@ -3901,6 +3905,13 @@ mod tests {
         let mut c = doc("<title>T</title><hr/><p>a</p>");
         let (hr, a) = (id(&c, 1), id(&c, 2));
         assert!(!c.move_blocks(&[a], hr, DropPlace::FirstChild));
+        // Found by the fuzzer: dropped files went in as a code block's or a divider's
+        // children, which nothing shows or saves; they go after it.
+        let mut c = doc("<title>T</title><pre lang=\"rust\"><code>c</code></pre><hr/>");
+        let (code, hr) = (id(&c, 1), id(&c, 2));
+        c.insert_blocks_at(vec![Block::text("x")], code, DropPlace::FirstChild);
+        c.insert_blocks_at(vec![Block::text("y")], hr, DropPlace::FirstChild);
+        assert_eq!(xml(&c), "<title>T</title>\n<pre lang=\"rust\"><code>c</code></pre>\n<p>x</p>\n<hr/>\n<p>y</p>\n");
     }
 
     /// Found by the fuzzer: ⌘B or a color with blocks selected (Esc, a marquee, cells) styled a
