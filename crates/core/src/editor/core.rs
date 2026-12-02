@@ -856,6 +856,12 @@ impl Core {
             }
         };
         self.sel = Selection { anchor: fix(self, self.sel.anchor), head: fix(self, self.sel.head) };
+        // A text selection stays inside one table cell or outside tables (an undo can bring back
+        // one that crossed: its blocks have moved since); then it is the caret where its head is.
+        let scope = |id: BlockId| us.iter().find(|u| u.id == id).map(|u| u.scope);
+        if self.cell_sel.is_none() && scope(self.sel.anchor.block) != scope(self.sel.head.block) {
+            self.sel = Selection::caret(self.sel.head);
+        }
     }
 
     // ---- primitive mutations (no checkpoint)
