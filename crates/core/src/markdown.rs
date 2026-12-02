@@ -150,6 +150,32 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
     Export { text: out, files: w.files, generated: w.generated, missing: w.missing }
 }
 
+/// 下载为 → Markdown, written out: the text to `path`; with `all` (所有内容) a 画板's SVG and
+/// `.excalidraw` and the pictures and files of `library` it uses go into `<name>.assets/`
+/// beside it. How many of those could not be copied (each loses only itself).
+pub fn export_to(doc: &Document, path: &Path, sub_pages: &[String], all: bool, library: &Path) -> anyhow::Result<usize> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc").to_string();
+    let assets = format!("{stem}.assets");
+    let out = export(doc, &Options { sub_pages, assets: all.then_some(assets.as_str()), library_dir: Some(library), ..Default::default() });
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut missing = out.missing;
+    crate::vfs::write(path, &out.text)?;
+    for (rel, text) in &out.generated {
+        let to = dir.join(rel);
+        if let Some(p) = to.parent() { crate::vfs::create_dir_all(p)?; }
+        crate::vfs::write(&to, text)?;
+    }
+    for (src, rel) in &out.files {
+        let to = dir.join(rel);
+        if let Some(p) = to.parent() { crate::vfs::create_dir_all(p)?; }
+        let copied = crate::store::export_path_in(library, &src.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Asset outside library"))
+            .and_then(|p| crate::store::read_bounded(&p, crate::store::EXPORT_FILE_LIMIT))
+            .and_then(|bytes| Ok(crate::vfs::write(&to, bytes)?));
+        if copied.is_err() { missing += 1; }
+    }
+    Ok(missing)
+}
+
 /// What of `blocks` a Markdown file can keep, for pasting into one: 高亮块
 /// and 分栏 give way to what they hold; attachments, 画板, 数据表, 倒计时,
 /// 子页面列表 and unknown blocks are left out, and so are inline 提醒,

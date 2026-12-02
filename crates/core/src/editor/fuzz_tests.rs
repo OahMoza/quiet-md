@@ -121,7 +121,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(28) {
+    match rng.below(29) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -278,6 +278,12 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
             format!("equation_on_leave({d:?}) = {}", c.equation_on_leave())
         }
         27 => vim_step(c, rng),
+        28 => {
+            // 全部替换 (`find::replace_all`): a letter or a short pattern, in either mode.
+            let (q, with, regex) = *rng.pick(&[("a", "xy", false), ("e", "", false), ("[a-c]+", "$0$0", true), ("(\\w)(\\w)", "$2$1", true), ("\\n", " ", true)]);
+            let n = crate::find::replace_all(c, q, with, regex).unwrap_or(0);
+            format!("replace_all({q:?}, {with:?}, {regex}) = {n}")
+        }
         _ => {
             c.trailing_line();
             "trailing_line".into()
