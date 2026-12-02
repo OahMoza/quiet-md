@@ -260,6 +260,8 @@ impl Writer<'_> {
             if s.is_empty() && !list {
                 continue;
             }
+            // Under a list, a paragraph's first space would make it the last item's (a file keeps the others).
+            let s = match s.strip_prefix(' ') { Some(rest) if prev_list && !list && self.opts.file && b.kind == BlockKind::Text => format!("&#32;{rest}"), _ => s };
             (prev, seq) = (Some(&b.kind), n);
             let sep = if out.is_empty() { "" } else if list && prev_list && same { "\n" } else { "\n\n" };
             out.push(Piece { sep, text: s, para: b.kind == BlockKind::Text && b.children.is_empty(), list });
@@ -2235,6 +2237,18 @@ mod tests {
         assert_eq!(md, "| &#32; | &#160; | &#32;x  y&#32; |\n| --- | --- | --- |\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
         assert_eq!(export(&doc, &Options::default()).text, "|   | \u{a0} |  x  y  |\n| --- | --- | --- |\n");
+    }
+
+    /// Found by the format fuzzer: a paragraph starting with a space under a list read back as
+    /// the last item's.
+    #[test]
+    fn a_paragraph_starting_with_a_space_under_a_list_stays_apart() {
+        let doc = crate::docxml::parse("<title></title><ul><li></li></ul><p> x</p><ol><li>a</li></ol><p>  b</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- \n\n&#32;x\n\n1. a\n\n&#32; b\n");
+        let back = parse_file(&md, "", None);
+        assert_eq!(write_file(&back, "", None), md);
+        assert_eq!(back.blocks.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["", " x", "a", "  b"]);
     }
 
     /// Found by the format fuzzer: a link whose words hold a bracket, written escaped, read the
