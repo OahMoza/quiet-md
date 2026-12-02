@@ -1115,9 +1115,10 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let mut pieces = w.pieces(&doc.blocks);
     // Empty lines at the very end show nothing (the editor adds one for a click below the text),
     // nor does an empty one with only empty ones indented under it.
-    // Those the file being saved ends with are its own, though (`&nbsp;` written last).
+    // Those the file being saved ends with are its own, though (`&nbsp;` written last; a line of
+    // spaces is none).
     let blank = |p: &Piece| p.text.lines().all(|l| l.trim() == BLANK);
-    let own = opts.original.map_or(0, |o| parse_file(o, "", None).blocks.iter().rev().take_while(|b| b.kind == BlockKind::Text && b.text.is_empty() && b.children.is_empty()).count());
+    let own = opts.original.map_or(0, |o| front_matter(o.trim_start_matches('\u{feff}')).1.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take_while(|l| *l == BLANK).count());
     while pieces.iter().rev().take_while(|p| blank(p)).count() > own { pieces.pop(); }
     let canonical = joined(&pieces);
     // Kept lines must still read back as the document; if a kept spacing
@@ -2442,6 +2443,8 @@ mod tests {
         more.blocks.push(Block::new(BlockKind::Text, RichText::default()));
         assert_eq!(write_file_with(&more, "", &Options { original: Some(src), ..Default::default() }).text, src);
         assert_eq!(write_file(&more, "", None), "a\n");
+        let src = "---\na: 1\n---\n \n";
+        assert_eq!(write_file_with(&parse_file(src, "t", None), "---\na: 1\n---\n", &Options { original: Some(src), ..Default::default() }).text, "---\na: 1\n---\n");
     }
 
     /// Found by the format fuzzer: a table cell's paragraphs were written each on its own, then
