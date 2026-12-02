@@ -1426,7 +1426,8 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
             continue;
         }
         let body = &rest[delim.len()..];
-        let Some(end) = body.find(delim) else { continue };
+        // (an escaped `$` is none)
+        let Some(end) = body.match_indices(delim).map(|(k, _)| k).find(|&k| !escaped(body.as_bytes(), k)) else { continue };
         let inner = &body[..end];
         let after = body[end + delim.len()..].chars().next();
         // A lone number after `$` is money; operators make it math.
