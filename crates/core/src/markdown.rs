@@ -1568,6 +1568,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     let mut out = String::new();
     // (the spaces the last run kept outside its markers, to take back in when the next goes on with them)
     let mut held_next = 0;
+    // (where the words the last runs wrote start: an address running on is looked for there)
+    let mut last_at = 0;
     // (the line's words, for what they hold across runs: an equation's `$`s)
     let line: String = runs.iter().map(|(_, s)| s.as_str()).collect();
     let mut off = 0;
@@ -1576,6 +1578,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         off += s.len();
         // (only just after it: a run written other than below keeps none)
         let mut held = std::mem::take(&mut held_next);
+        // (none after a run written other than below, or as a link or code: no words of an address)
+        let from = std::mem::replace(&mut last_at, usize::MAX);
         if s.is_empty() {
             continue;
         }
@@ -1621,7 +1625,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             // `[^1](x)` would read back as a link: that one is escaped.
             for span in EMBED.find_iter(body).filter(|m| !(m.as_str().starts_with("[^") && body[m.end()..].starts_with('('))) {
                 escaped.push_str(&escape_in(&line, at + lead.len() + end..at + lead.len() + span.start()));
-                run_on(&mut escaped, span.as_str());
+                run_on(&mut escaped, 0, span.as_str());
                 escaped.push_str(span.as_str());
                 end = span.end();
             }
@@ -1671,7 +1675,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             }
             break;
         }
-        run_on(&mut out, &format!("{lead}{x}"));
+        run_on(&mut out, from, &format!("{lead}{x}"));
+        if !(m.code || m.link.is_some() && !bare) { last_at = from.min(out.len()) }
         out.push_str(lead);
         out.push_str(&x);
         out.push_str(trail);
@@ -1683,17 +1688,19 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     out.replace('\n', "<br>")
 }
 
-/// An address `out` ends with (a bare link's, or one in words, which reads back as a link anyway)
-/// that `next` would run on into when read, written as a link, `[…](…)`, to end where it does.
-fn run_on(out: &mut String, next: &str) {
-    let word = out.len() - out.trim_end_matches(|c: char| !c.is_whitespace()).len();
-    let start = out.len() - word;
-    let Some(p) = out[start..].char_indices().map(|(p, _)| start + p)
-        .find(|&p| !out[..p].ends_with(char::is_alphanumeric) && crate::paste::bare_url(&out[p..]) == Some(out.len() - p)) else { return };
-    if crate::paste::bare_url(&format!("{}{next}", &out[p..])) == Some(out.len() - p) { return }
+/// An address `out` ends with, from `from` on (a bare link's, or one in words, which reads back
+/// as a link anyway; punctuation after it is none of it), that `next` would run on into when
+/// read, written as a link, `[…](…)`, to end where it does.
+fn run_on(out: &mut String, from: usize, next: &str) {
+    let start = (out.len() - (out.len() - out.trim_end_matches(|c: char| !c.is_whitespace()).len())).max(from);
+    let Some((p, n)) = out.get(start..).into_iter().flat_map(|w| w.char_indices()).map(|(p, _)| start + p)
+        .filter(|&p| !out[..p].ends_with(char::is_alphanumeric))
+        .find_map(|p| crate::paste::bare_url(&out[p..]).filter(|&n| out[p + n..].chars().all(|c| ".,;:!?)]}*_~".contains(c))).map(|n| (p, n))) else { return };
+    if crate::paste::bare_url(&format!("{}{next}", &out[p..])) == Some(n) { return }
+    let rest = out.split_off(p + n);
     let url = out.split_off(p);
     let href = if url.starts_with("www.") { format!("https://{url}") } else { url.clone() };
-    out.push_str(&format!("[{}]({})", escape(&url), href.replace(' ', "%20").replace(')', "%29")));
+    out.push_str(&format!("[{}]({}){rest}", escape(&url), href.replace(' ', "%20").replace(')', "%29")));
 }
 
 /// What a document holds that a Markdown file of it (`write_file`, read back
@@ -2474,7 +2481,10 @@ mod tests {
         for (xml, md) in [("http://a.b/c?d=1&amp;e=2#<b>$</b>", "[http://a.b/c?d=1&e=2#](http://a.b/c?d=1&e=2#)**$**\n"), ("see www.a.bc<em>x</em> y", "see [www.a.bc](https://www.a.bc)*x* y\n"),
             ("http://a.b/c?d=1&amp;e=2<a href=\"https://a.com\"><code>=</code></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2)[`=`](https://a.com)\n"), ("http://a.b/c <b>x</b>", "http://a.b/c **x**\n"),
             // (in emphasis going on, before a footnote)
-            ("<em>http://a.b/c^|<del>-</del></em>", "*[http://a.b/c^|](http://a.b/c^|)~~-~~*\n"), ("http://a.b/c2a<footnote-ref id=\"note\"/>", "[http://a.b/c2a](http://a.b/c2a)[^note]\n")] {
+            ("<em>http://a.b/c^|<del>-</del></em>", "*[http://a.b/c^|](http://a.b/c^|)~~-~~*\n"), ("http://a.b/c2a<footnote-ref id=\"note\"/>", "[http://a.b/c2a](http://a.b/c2a)[^note]\n"),
+            // (punctuation after it is none of it; one in a link before is no address in words)
+            ("http://a.b/c?d=1&amp;e=2)<a href=\"../工作/周报.xml\"><u>=</u></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2))[<u>=</u>](../工作/周报.xml)\n"),
+            ("<a href=\"https://a.com/?x=1&amp;y=2\">.</a>http://a.b/c?d=1&amp;e=2&amp;<a href=\"https://a.com/\"><b>x</b></a>", "[.](https://a.com/?x=1&y=2)[http://a.b/c?d=1&e=2&](http://a.b/c?d=1&e=2&)[**x**](https://a.com/)\n")] {
             let once = write_file(&crate::docxml::parse(&format!("<title></title><p>{xml}</p>")).unwrap(), "", None);
             assert_eq!(once, md);
             assert_eq!(write_file(&parse_file(&once, "", None), "", None), md);
