@@ -373,7 +373,12 @@ impl Writer<'_> {
                 self.opts.sub_pages.iter().map(|t| format!("- {}", escape(&crate::model::display_title(t)))).collect::<Vec<_>>().join("\n")
             }
             BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
-                (text, Some(link)) if crate::paste::link_ok(&link) => format!("[{}]({})", escape(if text.is_empty() { &link } else { &text }), link.replace(' ', "%20")),
+                // written as a link in the text is (a bare address when it is its own words)
+                (text, Some(link)) if crate::paste::link_ok(&link) => {
+                    let mut t = RichText::default();
+                    t.push(if text.is_empty() { &link } else { &text }, Marks { link: Some(link.clone()), ..Default::default() });
+                    inline(&t, &mut |_| None)
+                }
                 (text, _) => escape(&text).replace('\n', "<br>"),
             },
         }
@@ -2199,6 +2204,16 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a bookmark without a title was written `[url](url)`, read back
+    /// as a link in a paragraph, then written as the bare address.
+    #[test]
+    fn a_bookmark_is_written_as_its_link_would_be() {
+        let doc = crate::docxml::parse("<title></title><bookmark href=\"https://e.com/?a&amp;b\"/><bookmark href=\"https://e.com/x y\" title=\"书 [签]\"/>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "https://e.com/?a&b\n\n[https://e.com/x y](https://e.com/x%20y)\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: an address followed by an escaped character took the
