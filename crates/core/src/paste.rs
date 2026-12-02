@@ -1564,7 +1564,9 @@ pub fn md_inline(s: &str) -> RichText {
         if (c == 'h' || c == 'w') && !prev.is_some_and(|p| p.is_alphanumeric()) {
             let l = rest.get(..8).unwrap_or(rest).to_ascii_lowercase();
             if l.starts_with("https://") || l.starts_with("http://") || l.starts_with("www.") {
-                let end = rest.find(|c: char| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii()).unwrap_or(rest.len());
+                // (an escape ends it: `\~` after an address is the text's `~`, as the writer escapes it)
+                let escape = |k: usize| rest[k..].starts_with('\\') && rest[k + 1..].starts_with(|c: char| c.is_ascii_punctuation());
+                let end = rest.char_indices().find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k)).map_or(rest.len(), |(k, _)| k);
                 let url = rest[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
                 let host = url.splitn(2, "://").last().unwrap_or("");
                 if host.len() > 3 && host.contains('.') {

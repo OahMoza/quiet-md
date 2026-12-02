@@ -1535,7 +1535,12 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             out.push_str(&s);
             continue;
         }
-        let mut x = if m.code {
+        // A bare address reads back as this link (in bold or the like too): written so again.
+        let bare = m.link.as_ref().is_some_and(|url| !m.code && !body.contains(char::is_whitespace)
+            && (url == body && (body.starts_with("https://") || body.starts_with("http://")) || body.starts_with("www.") && *url == format!("https://{body}")));
+        let mut x = if bare {
+            body.to_string()
+        } else if m.code {
             let tick = if body.contains('`') { "``" } else { "`" };
             format!("{tick}{body}{tick}")
         } else {
@@ -1564,11 +1569,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         if m.bold {
             x = format!("**{x}**");
         }
-        if let Some(url) = &m.link {
-            // A bare address reads back as this link: written so again.
-            let bare = !m.bold && !m.italic && !m.strike && !m.underline && !body.contains(char::is_whitespace)
-                && (url == body && (body.starts_with("https://") || body.starts_with("http://")) || body.starts_with("www.") && *url == format!("https://{body}"));
-            x = if bare { body.to_string() } else { format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29")) };
+        if let Some(url) = m.link.as_ref().filter(|_| !bare) {
+            x = format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29"));
         }
         out.push_str(lead);
         out.push_str(&x);
@@ -2197,6 +2199,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: an address followed by an escaped character took the
+    /// backslash into the link; a bold address (a link once read back) was written as a link
+    /// the next time.
+    #[test]
+    fn addresses_in_text_read_back_alike() {
+        let doc = crate::docxml::parse("<title></title><p>http://a.b/c?d=1&amp;e=2~ x</p><p><b>http://a.b/</b> and <a href=\"https://a.b/c\"><em>https://a.b/c</em></a></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "http://a.b/c?d=1&e=2\\~ x\n\n**http://a.b/** and *https://a.b/c*\n");
+        let back = parse_file(&md, "", None);
+        assert_eq!(back.blocks[0].text.runs.iter().map(|r| r.marks.link.as_deref()).collect::<Vec<_>>(), [Some("http://a.b/c?d=1&e=2"), None]);
+        assert_eq!(back.blocks[0].text.text, "http://a.b/c?d=1&e=2~ x");
+        assert_eq!(back.blocks[1].text.runs[0].marks.link.as_deref(), Some("http://a.b/"));
+        assert_eq!(write_file(&back, "", None), md);
     }
 
     /// Found by the format fuzzer: spaces and tabs a heading, an item or (tabs) a paragraph
