@@ -1728,7 +1728,10 @@ fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
     let mut from = 0;
     while let Some(k) = s[from..].find(delim) {
         let at = from + k;
-        let before_ok = at == 0 || b[at - 1] != ch;
+        // (`\_` is the character, not a delimiter; in code a backslash is itself)
+        let literal = |i: usize| ch != b'`' && escaped(b, i);
+        if literal(at) { from = at + 1; continue }
+        let before_ok = at == 0 || b[at - 1] != ch || literal(at - 1);
         let after_ok = b.get(at + delim.len()) != Some(&ch);
         if at > 0 && before_ok && after_ok {
             return Some(at);
@@ -1742,6 +1745,11 @@ fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
     None
 }
 
+/// Whether the byte at `at` follows an odd number of backslashes.
+fn escaped(b: &[u8], at: usize) -> bool {
+    b[..at].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
 /// `find_run` for `*` and `~`: the first run that closes `delim`, which may also be a longer
 /// run starting with it whose rest opens what follows (`**a***b*`, bold then italic, as
 /// CommonMark reads it); CommonMark's rule of 3 keeps `*a**b**c*` an italic around a bold.
@@ -1751,8 +1759,9 @@ fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
     let mut from = 0;
     while let Some(k) = s[from..].find(delim) {
         let at = from + k;
+        if escaped(b, at) { from = at + 1; continue }
         let len = b[at..].iter().take_while(|&&x| x == ch).count();
-        if at > 0 && b[at - 1] != ch {
+        if at > 0 && (b[at - 1] != ch || escaped(b, at - 1)) {
             if len == n { return Some(at); }
             let opens = s[at + len..].chars().next().is_some_and(|c| !c.is_whitespace());
             if (1..=3).contains(&(len - n)) && opens && ((n + len) % 3 != 0 || n % 3 == 0 && len % 3 == 0) { return Some(at); }
@@ -1930,6 +1939,11 @@ mod tests {
         assert_eq!(marks("~~a~~~~b~~"), [st]);
         assert_eq!(marks("*a**b**c*"), [i, bi, i]);
         assert_eq!(super::md_inline("**a***").text, "**a***");
+        // An escaped delimiter is the character, even where it could close.
+        assert_eq!(marks("**\\***|"), [b, (false, false, false)]);
+        assert_eq!(super::md_inline("**\\***|").text, "*|");
+        assert_eq!(super::md_inline("*a\\*b*").text, "a*b");
+        assert_eq!(super::md_inline("_a\\_b_").text, "a_b");
         assert_eq!(under("<u>a <u>b</u> c</u>"), "a b c");
         assert_eq!(under("<u>a `</u>` b</u>"), "a |</u>| b");
         // Unpaired, empty, escaped or other tags stay text.
