@@ -1937,7 +1937,8 @@ impl Core {
             let adjacent = last.as_ref().is_some_and(|l| {
                 l.len() == p.len()
                     && l[..l.len() - 1] == p[..p.len() - 1]
-                    && seg_index(*l.last().unwrap()) + 1 == seg_index(*p.last().unwrap())
+                    // (the next in the same list: a table's next cell is another)
+                    && with_index(*l.last().unwrap(), seg_index(*l.last().unwrap()) + 1) == *p.last().unwrap()
             });
             if adjacent {
                 groups.last_mut().unwrap().push(id);
@@ -4875,6 +4876,17 @@ mod tests {
         assert_eq!(c.doc.blocks[0].children.len(), 2);
         c.toggle_turn_into(&[a, b], BlockKind::Quote);
         assert_eq!(xml(&c), "<title>T</title>\n<p>a</p>\n<p>b</p>\n");
+    }
+
+    /// Found by the edit fuzzer: blocks first in one cell and second in the next were taken
+    /// for neighbours (the same place in their cells) and wrapped as one group: a panic.
+    #[test]
+    fn turn_into_a_quote_across_cells_wraps_each_cells_own() {
+        let mut c = doc("<title>T</title><table><tr><td><p>a</p></td><td><p>b</p><p>c</p></td></tr><tr><td><p>d</p><p>e</p></td><td><p>f</p></td></tr></table>");
+        let ids = |c: &Core, cell: (usize, usize), i: usize| match &c.doc.blocks[0].kind { BlockKind::Table(t) => t.rows[cell.0][cell.1].blocks[i].id, _ => unreachable!() };
+        let (b, e) = (ids(&c, (0, 1), 0), ids(&c, (1, 0), 1));
+        c.turn_into(&[b, e], BlockKind::Quote);
+        assert_eq!(xml(&c), "<title>T</title>\n<table>\n  <colgroup><col width=\"100\"/><col width=\"100\"/></colgroup>\n  <tbody>\n    <tr><td><p>a</p></td><td><blockquote><p>b</p></blockquote><p>c</p></td></tr>\n    <tr><td><p>d</p><blockquote><p>e</p></blockquote></td><td><p>f</p></td></tr>\n  </tbody>\n</table>\n");
     }
 
     #[test]
