@@ -2218,6 +2218,16 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: a link whose words hold a bracket, written escaped, read the
+    /// escaped bracket as the end of the words.
+    #[test]
+    fn a_bracket_in_a_links_words_reads_back() {
+        let doc = crate::docxml::parse("<title></title><p><a href=\"https://a.com/?x=1&amp;y=2\">]</a> <a href=\"../a.md\">a [b] c\\</a></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "[\\]](https://a.com/?x=1&y=2) [a \\[b\\] c\\\\](../a.md)\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+    }
+
     /// Found by the format fuzzer: a code block in a list item lost its blank lines, and with two in
     /// a row the item ended there, the rest of the code read as paragraphs and a fence.
     #[test]

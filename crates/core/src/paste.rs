@@ -1783,6 +1783,8 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let mut close = None;
     for (k, &c) in b.iter().enumerate() {
         match c {
+            // (`\[`, `\]` are the brackets themselves, as the writer escapes them)
+            b'[' | b']' if escaped(b, k) => {}
             b'[' => depth += 1,
             b']' => {
                 depth -= 1;
