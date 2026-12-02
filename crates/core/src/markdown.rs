@@ -1530,7 +1530,9 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
         // (a line break is written `<br>`: no space)
         // (and one only where a `$` after it might close it)
         let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && !line[i + 1..].starts_with(' ')
-            && line[i + 1..].contains('$');
+            && line[i + 1..].contains('$')
+            // (right after an equation's, it would keep that one from closing)
+            || line[..i].ends_with('$');
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some() || c == '$' && math() {
             out.push('\\');
         }
@@ -2400,6 +2402,16 @@ mod tests {
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
+    /// Found by the format fuzzer: a `$` right after an equation, `$x$$`, kept it from closing
+    /// when read.
+    #[test]
+    fn a_dollar_after_an_equation_is_escaped() {
+        let doc = crate::docxml::parse("<title></title><p><latex>E=mc^2</latex>$ a</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "$E=mc^2$\\$ a\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+    }
+
     /// Found by the format fuzzer: emphasis around code, after an escaped backtick, closed at its
     /// marker inside the code (the escaped one was taken for the only backtick before it).
     #[test]
@@ -2574,7 +2586,7 @@ mod tests {
     fn words_like_an_equation_stay_words() {
         let doc = crate::docxml::parse("<title></title><ol><li><em>$http://a.b/c?d=1&amp;e=2]1.$</em> $x$ costs $5 and $$y$$</li></ol>").unwrap();
         let md = write_file(&doc, "", None);
-        assert_eq!(md, "1. *\\$http://a.b/c?d=1&e=2\\]1.$* \\$x$ costs \\$5 and \\$\\$y$$\n");
+        assert_eq!(md, "1. *\\$http://a.b/c?d=1&e=2\\]1.$* \\$x$ costs \\$5 and \\$\\$y$\\$\n");
         // (with no `$` after it, none: it can't open one)
         let doc = crate::docxml::parse("<title></title><p>costs $5</p>").unwrap();
         assert_eq!(write_file(&doc, "", None), "costs $5\n");
