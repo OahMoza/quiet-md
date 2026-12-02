@@ -1669,6 +1669,11 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
         out.push_str(lead);
         if bare && x == body { bare_at = Some((out.len(), m.link.clone().unwrap_or_default())) }
+        // (so is an address in plain words, which reads back as a link anyway)
+        else if m == Md::default() && let Some(p) = x.char_indices().map(|(p, _)| p).find(|&p| !x[..p].ends_with(char::is_alphanumeric) && crate::paste::bare_url(&x[p..]) == Some(x.len() - p)) {
+            let url = &x[p..];
+            bare_at = Some((out.len() + p, if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() }));
+        }
         out.push_str(&x);
         out.push_str(trail);
         held_next = trail.len();
@@ -2382,6 +2387,13 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "[http://a.b/c?d=1&e=2#](http://a.b/c?d=1&e=2#)**$** x [http://a.b/c](http://a.b/c)*Z* http://a.b/d, http://a.b/e_f y\n");
         assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        // An address in words, not yet a link, is written as the link it reads back as.
+        for (xml, md) in [("http://a.b/c?d=1&amp;e=2#<b>$</b>", "[http://a.b/c?d=1&e=2#](http://a.b/c?d=1&e=2#)**$**\n"), ("see www.a.bc<em>x</em> y", "see [www.a.bc](https://www.a.bc)*x* y\n"),
+            ("http://a.b/c?d=1&amp;e=2<a href=\"https://a.com\"><code>=</code></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2)[`=`](https://a.com)\n"), ("http://a.b/c <b>x</b>", "http://a.b/c **x**\n")] {
+            let once = write_file(&crate::docxml::parse(&format!("<title></title><p>{xml}</p>")).unwrap(), "", None);
+            assert_eq!(once, md);
+            assert_eq!(write_file(&parse_file(&once, "", None), "", None), md);
+        }
     }
 
     /// Found by the format fuzzer: an item whose only child Markdown has nothing for was followed
