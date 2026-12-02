@@ -1505,7 +1505,8 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
     for (i, c) in line[r.clone()].char_indices().map(|(i, c)| (r.start + i, c)) {
         // (a `$` wherever it might open an equation, the marks written around these words being
         // where one may start or end: money too, `$5` being one up to a `$` after it)
-        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && line[i + 1..].starts_with(|n: char| !n.is_whitespace());
+        // (a line break is written `<br>`: no space)
+        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && line[i + 1..].starts_with(|n: char| !n.is_whitespace() || n == '\n');
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some() || c == '$' && math() {
             out.push('\\');
         }
@@ -2353,6 +2354,19 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"note+\"><datatable src=\"a.sqlite\" height=\"258\"/><p></p></callout><callout emoji=\"💡\" md-type=\"warning-\"><p><b> -</b></p></callout>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!note]+\n\n> [!warning]- -\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: a `$` before a line break in a table's cell (`$<br>**$**`).
+    #[test]
+    fn a_dollar_before_a_line_break_is_escaped() {
+        let mut t = RichText::plain("$\n");
+        t.push("$", Marks { bold: true, ..Default::default() });
+        let mut table = crate::docxml::parse("<title></title><table><tr><td><p></p></td></tr></table>").unwrap();
+        let BlockKind::Table(tb) = &mut table.blocks[0].kind else { panic!() };
+        tb.rows[0][0].blocks[0].text = t;
+        let md = write_file(&table, "", None);
+        assert_eq!(md, "| \\$<br>**$** |\n| --- |\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
