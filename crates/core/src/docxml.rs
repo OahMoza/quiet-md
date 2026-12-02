@@ -428,8 +428,8 @@ fn parse_table(e: &Element) -> Table {
     // Place cells by HTML occupancy: each cell takes the next free slot of
     // its row; the slots its spans cover become `TableCell::covered`.
     let mut taken: Vec<Vec<bool>> = vec![];
-    // Per row: whether it sits in <thead>, is all <th>, starts with <th>.
-    let mut kinds: Vec<(bool, bool, bool)> = vec![];
+    // Per row: whether it sits in <thead>, is all <th>, starts with <th>, is one cell from the first column.
+    let mut kinds: Vec<(bool, bool, bool, bool)> = vec![];
     for (r, (tr, head)) in trs.iter().enumerate() {
         if rows.len() <= r {
             rows.resize_with(r + 1, Vec::new);
@@ -437,8 +437,9 @@ fn parse_table(e: &Element) -> Table {
         }
         // A row whose first slot a cell above covers counts as starting with <th>
         // when that cell does (checked through the row that holds it).
-        let (mut all_th, mut any) = (true, false);
+        let (mut all_th, mut any, mut cells) = (true, false, 0);
         let mut first_th = taken[r].first().copied().unwrap_or(false);
+        let mut first_col = false;
         let mut c = 0;
         for n in &tr.children {
             if let Node::El(td) = n
@@ -449,9 +450,11 @@ fn parse_table(e: &Element) -> Table {
                 }
                 if c == 0 {
                     first_th = td.name == "th";
+                    first_col = true;
                 }
                 all_th &= td.name == "th";
                 any = true;
+                cells += 1;
                 let colspan: usize = td.attr("colspan").and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
                 let rowspan: usize = td.attr("rowspan").and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, trs.len() - r);
                 for rr in r..r + rowspan {
@@ -479,10 +482,13 @@ fn parse_table(e: &Element) -> Table {
                 c += colspan;
             }
         }
-        kinds.push((*head, any && all_th, first_th));
+        kinds.push((*head, any && all_th, first_th, cells == 1 && first_col));
     }
     header_rows = kinds.iter().take_while(|k| k.0).count();
-    if header_rows == 0 && kinds.first().is_some_and(|k| k.1) {
+    // A first row all <th> without <thead> is a header row, as other apps write one; but one
+    // cell in the first column, with every row starting with <th>, is the 标题列 alone (a header
+    // row is written in <thead>).
+    if header_rows == 0 && kinds.first().is_some_and(|k| k.1 && !(k.3 && kinds.iter().all(|k| k.2))) {
         header_rows = 1;
     }
     let body = &kinds[header_rows.min(kinds.len())..];
@@ -1384,6 +1390,27 @@ mod tests {
         let again = parse(&out).unwrap();
         let BlockKind::Table(t2) = &again.blocks[0].kind else { panic!() };
         assert_eq!((t2.header_rows, t2.header_col, t2.rows.len()), (1, true, 3));
+    }
+
+    /// Found by the fuzzer: a 标题列 with no 标题行 in a one-column table (or under a first row
+    /// merged across) writes a first row of one <th>, which read back as a header row too.
+    #[test]
+    fn a_header_column_alone_is_not_read_as_a_header_row() {
+        for x in [
+            "<title>T</title>\n<table>\n  <colgroup><col width=\"100\"/></colgroup>\n  <tbody>\n    <tr><th><p>a</p></th></tr>\n    <tr><th><p>b</p></th></tr>\n  </tbody>\n</table>\n",
+            "<title>T</title>\n<table>\n  <colgroup><col width=\"100\"/><col width=\"100\"/></colgroup>\n  <tbody>\n    <tr><th colspan=\"2\"><p>a</p></th></tr>\n    <tr><th><p>b</p></th><td><p>c</p></td></tr>\n  </tbody>\n</table>\n",
+        ] {
+            let doc = parse(x).unwrap();
+            let BlockKind::Table(t) = &doc.blocks[0].kind else { panic!() };
+            assert_eq!((t.header_rows, t.header_col), (0, true), "{x}");
+            assert_eq!(serialize(&doc), x);
+        }
+        // Without <thead>, a first row of <th> is still a header row (other apps write it so).
+        for (x, want) in [("<title>T</title><table><tr><th><p>h</p></th></tr><tr><td><p>b</p></td></tr></table>", (1, false)),
+            ("<title>T</title><table><tr><th><p>h</p></th><th><p>i</p></th></tr><tr><th><p>b</p></th><td><p>c</p></td></tr></table>", (1, true))] {
+            let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else { panic!() };
+            assert_eq!((t.header_rows, t.header_col), want, "{x}");
+        }
     }
 
     #[test]
