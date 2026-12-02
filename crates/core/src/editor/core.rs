@@ -2520,11 +2520,11 @@ impl Core {
         }
     }
 
-    /// Apply to whole blocks (block menu → 颜色).
+    /// Apply to whole blocks (block menu → 颜色). Code keeps no marks, as with a text selection.
     pub fn apply_marks_to_blocks(&mut self, ids: &[BlockId], f: impl Fn(&mut Marks) + Copy) {
         self.checkpoint(EditKind::Other);
-        for id in ids {
-            if let Some(t) = self.text_mut(*id) {
+        for &id in ids {
+            if !self.is_code(id) && let Some(t) = self.text_mut(id) {
                 let len = t.len();
                 t.update_marks(0..len, f);
             }
@@ -3901,6 +3901,21 @@ mod tests {
         let mut c = doc("<title>T</title><hr/><p>a</p>");
         let (hr, a) = (id(&c, 1), id(&c, 2));
         assert!(!c.move_blocks(&[a], hr, DropPlace::FirstChild));
+    }
+
+    /// Found by the fuzzer: ⌘B or a color with blocks selected (Esc, a marquee, cells) styled a
+    /// code block among them, which saving then dropped.
+    #[test]
+    fn marks_on_selected_blocks_skip_code() {
+        let mut c = doc("<title>T</title><p>a</p><pre lang=\"rust\"><code>fn</code></pre>");
+        let (p, code) = (id(&c, 1), id(&c, 2));
+        c.select_blocks(p, code);
+        let ids = c.block_sel_ids();
+        assert_eq!(ids, [p, code]);
+        c.apply_marks_to_blocks(&ids, |m| m.bold = true);
+        c.apply_marks_to_blocks(&ids, |m| m.text_color = Some(ColorName("red".into())));
+        assert_eq!(xml(&c), "<title>T</title>\n<p><span text-color=\"red\"><b>a</b></span></p>\n<pre lang=\"rust\"><code>fn</code></pre>\n");
+        assert!(c.block(code).unwrap().text.runs.iter().all(|r| r.marks == Marks::default()));
     }
 
     /// #237: the unused-asset sweep reads the disk, so an editor has to say

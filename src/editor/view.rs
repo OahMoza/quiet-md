@@ -1403,7 +1403,8 @@ impl Editor {
             Mark::Code => (|m| m.code, |m, v| m.code = v),
         };
         if let Some(ids) = self.whole_blocks() {
-            let all = ids.iter().all(|id| self.core.text_of(*id).is_none_or(|t| t.all_marks(0..t.len(), get)));
+            // Code takes no marks (`apply_marks_to_blocks`), so it has no say in whether they're all on.
+            let all = ids.iter().filter(|id| !self.core.is_code(**id)).all(|id| self.core.text_of(*id).is_none_or(|t| t.all_marks(0..t.len(), get)));
             if all {
                 self.core.apply_marks_to_blocks(&ids, move |m| set(m, false));
             } else {
