@@ -428,17 +428,18 @@ fn parse_table(e: &Element) -> Table {
     // Place cells by HTML occupancy: each cell takes the next free slot of
     // its row; the slots its spans cover become `TableCell::covered`.
     let mut taken: Vec<Vec<bool>> = vec![];
-    // Per row: whether it sits in <thead>, is all <th>, starts with <th>, is one cell from the first column.
-    let mut kinds: Vec<(bool, bool, bool, bool)> = vec![];
+    // Per row: whether it sits in <thead>, is all <th>, starts with <th> (`None`: a cell from a
+    // row above covers its first slot), is one cell from the first column.
+    let mut kinds: Vec<(bool, bool, Option<bool>, bool)> = vec![];
     for (r, (tr, head)) in trs.iter().enumerate() {
         if rows.len() <= r {
             rows.resize_with(r + 1, Vec::new);
             taken.resize_with(r + 1, Vec::new);
         }
-        // A row whose first slot a cell above covers counts as starting with <th>
-        // when that cell does (checked through the row that holds it).
+        // A row whose first slot a cell above covers says nothing of its own (the cell is
+        // checked through the row that holds it).
         let (mut all_th, mut any, mut cells) = (true, false, 0);
-        let mut first_th = taken[r].first().copied().unwrap_or(false);
+        let mut first_th = if taken[r].first().copied().unwrap_or(false) { None } else { Some(false) };
         let mut first_col = false;
         let mut c = 0;
         for n in &tr.children {
@@ -449,7 +450,7 @@ fn parse_table(e: &Element) -> Table {
                     c += 1;
                 }
                 if c == 0 {
-                    first_th = td.name == "th";
+                    first_th = Some(td.name == "th");
                     first_col = true;
                 }
                 all_th &= td.name == "th";
@@ -488,11 +489,12 @@ fn parse_table(e: &Element) -> Table {
     // A first row all <th> without <thead> is a header row, as other apps write one; but one
     // cell in the first column, with every row starting with <th>, is the 标题列 alone (a header
     // row is written in <thead>).
-    if header_rows == 0 && kinds.first().is_some_and(|k| k.1 && !(k.3 && kinds.iter().all(|k| k.2))) {
+    if header_rows == 0 && kinds.first().is_some_and(|k| k.1 && !(k.3 && kinds.iter().all(|k| k.2 != Some(false)))) {
         header_rows = 1;
     }
     let body = &kinds[header_rows.min(kinds.len())..];
-    let header_col = !body.is_empty() && body.iter().all(|k| k.2);
+    // (a header row's cell merged down into the body tells nothing of a 标题列)
+    let header_col = body.iter().any(|k| k.2 == Some(true)) && body.iter().all(|k| k.2 != Some(false));
     let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
     while col_widths.len() < ncols {
         col_widths.push(Table::DEFAULT_WIDTH);
@@ -1462,6 +1464,18 @@ mod tests {
         let ms: Vec<_> = doc.blocks[0].text.runs.iter().map(|r| (r.marks.bold, r.marks.link.is_some(), r.marks.inline.is_some())).collect();
         assert_eq!(ms, [(true, false, false), (true, false, true), (false, true, true)]);
         assert_eq!(serialize(&doc), x.replace("<a href=\"https://a.com\"><span text-color=\"red\">", "<span text-color=\"red\"><a href=\"https://a.com\">").replace("</span></a>", "</a></span>"));
+    }
+
+    /// Found by the format fuzzer: a header row's cell merged down over the first column of the
+    /// row below read back as a 标题列 too.
+    #[test]
+    fn a_header_cell_merged_into_the_body_is_not_a_header_column() {
+        let x = "<title></title><table><thead><tr><th rowspan=\"2\"><p>a</p></th><th><p>b</p></th></tr></thead><tbody><tr><td><p>c</p></td></tr><tr><td><p>d</p></td><td><p>e</p></td></tr></tbody></table>";
+        let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else { panic!() };
+        assert_eq!((t.header_rows, t.header_col), (1, false));
+        let with_col = x.replace("<td><p>d", "<th><p>d").replace("d</p></td>", "d</p></th>");
+        let BlockKind::Table(t) = &parse(&with_col).unwrap().blocks[0].kind else { panic!() };
+        assert_eq!((t.header_rows, t.header_col), (1, true));
     }
 
     #[test]
