@@ -1037,6 +1037,10 @@ impl VimState {
                     let after = us.iter().position(|u| u.id == b.block).and_then(|i| us.get(i + 1)).map(|u| u.id);
                     core.select_blocks(a.block, b.block);
                     core.delete_selected_blocks();
+                    // Block mode, which that leaves on a picture or table before them, is not Vim's.
+                    if let Some(bs) = core.block_sel.take() {
+                        core.sel = Selection::caret(Pos::new(bs.head, 0));
+                    }
                     if let Some(n) = after.filter(|n| core.text_of(*n).is_some()) {
                         core.sel = Selection::caret(Pos::new(n, 0));
                     }
@@ -2432,5 +2436,22 @@ mod tests {
             type_seq(&mut vim, &mut core, keys);
             assert_eq!(flat(&core), want, "{keys} from {from:?}");
         }
+    }
+
+    /// Found by the fuzzer: `2dd` (or `Vjd`) after a picture left block mode on it, where the
+    /// next keys were no longer Vim's (`j` moved the block selection, Backspace deleted the picture).
+    #[test]
+    fn deleting_lines_after_a_picture_stays_in_normal_mode() {
+        let mut core = Core::new(crate::docxml::parse("<title>T</title><img src=\"a.png\"/><p>a</p><p>b</p>").unwrap());
+        let (img, a) = (core.doc.blocks[0].id, core.doc.blocks[1].id);
+        core.sel = Selection::caret(Pos::new(a, 0));
+        let mut vim = VimState::default();
+        vim.enter_normal(&mut core);
+        type_seq(&mut vim, &mut core, "2dd");
+        assert_eq!(core.doc.blocks.len(), 1);
+        assert!(core.block_sel.is_none(), "{:?}", core.block_sel);
+        assert_eq!((vim.mode, core.sel), (VimMode::Normal, Selection::caret(Pos::new(img, 0))));
+        type_seq(&mut vim, &mut core, "u");
+        assert_eq!(core.doc.blocks.len(), 3);
     }
 }
