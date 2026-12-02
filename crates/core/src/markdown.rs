@@ -1079,8 +1079,9 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let opts = Options { in_place: true, file: true, library_dir: opts.library_dir, base: opts.base, name: opts.name, copied: opts.copied, original: opts.original, wiki: opts.wiki, dir: opts.dir, mentions: opts.mentions, attach: opts.attach, ..Default::default() };
     let mut w = Writer { opts: &opts, files: vec![], generated: vec![], missing: 0 };
     let mut pieces = w.pieces(&doc.blocks);
-    // Empty lines at the very end show nothing (the editor adds one for a click below the text).
-    while pieces.last().is_some_and(|p| p.text == BLANK) { pieces.pop(); }
+    // Empty lines at the very end show nothing (the editor adds one for a click below the text),
+    // nor does an empty one with only empty ones indented under it.
+    while pieces.last().is_some_and(|p| p.text.lines().all(|l| l.trim() == BLANK)) { pieces.pop(); }
     let canonical = joined(&pieces);
     // Kept lines must still read back as the document; if a kept spacing
     // changes what a neighbour means, try again more strictly, then give up
@@ -1693,6 +1694,9 @@ mod tests {
         // Empty lines at the very end are not written: they show nothing.
         assert_eq!(write_file(&doc(&["a", "", "b", "", ""]), "", None), "a\n\n&nbsp;\n\nb\n");
         assert_eq!(write_file(&doc(&["", ""]), "", None), "");
+        // (found by the format fuzzer: an empty paragraph indented under one read back as two, left out)
+        let nested = Document { blocks: vec![Block::text("a"), Block::text("").with_children(vec![Block::text("")])], ..Default::default() };
+        assert_eq!(write_file(&nested, "", None), "a\n");
         // Inside a quote too.
         let mut q = Block::new(BlockKind::Quote, RichText::default());
         q.children = doc(&["a", "", "b  "]).blocks;
