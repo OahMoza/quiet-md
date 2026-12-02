@@ -1548,6 +1548,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
     }
     let mut out = String::new();
+    // (the spaces the last run kept outside its markers, to take back in when the next goes on with them)
+    let mut held = 0;
     for (m, s) in runs {
         if s.is_empty() {
             continue;
@@ -1617,19 +1619,23 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         // Bold right after bold (italic after italic, a strike after one) that differs inside stays
         // open (`**d<u>中</u>**`): closed and opened again, the delimiters would run together into
         // `****`, which no reader takes apart. So does an underline, though `</u><u>` would read.
-        // (outside in: bold and italic, a strike, an underline, which may take in the spaces between)
+        // (outside in: bold and italic, a strike, an underline; with the spaces between, both runs'
+        // own, inside: an address in it ends there as it did)
         loop {
-            if lead.is_empty() && let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
-                let (a, b) = (out.len() - out.trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
-                let escaped = out[..out.len() - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
+            let base = out.len() - held;
+            // (closing the last run's markers: the spaces after them, then this run's, held for the next kind in)
+            let close = |out: &mut String, n: usize| { let gap = format!("{}{lead}", &out[base..]); out.truncate(base - n); out.push_str(&gap); gap.len() };
+            if let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
+                let (a, b) = (base - out[..base].trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
+                let escaped = out[..base - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
                 if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) && !escaped {
-                    out.truncate(out.len() - a);
+                    held = close(&mut out, a);
+                    lead = "";
                     x.drain(..b);
                     continue;
                 }
-            } else if x.starts_with("<u>") && out.ends_with("</u>") && !out.ends_with("\\</u>") {
-                out.truncate(out.len() - 4);
-                out.push_str(lead);
+            } else if x.starts_with("<u>") && out[..base].ends_with("</u>") && !out[..base].ends_with("\\</u>") {
+                held = close(&mut out, 4);
                 lead = "";
                 x.drain(..3);
                 continue;
@@ -1639,6 +1645,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         out.push_str(lead);
         out.push_str(&x);
         out.push_str(trail);
+        held = trail.len();
     }
     if display_math {
         return out.replace("$$<br>", "$$\n").replace("<br>$$", "\n$$");
@@ -2266,6 +2273,15 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    /// Found by the format fuzzer: an address in bold (italics, a strike) with words after it
+    /// across a tab or a space read back as a link and the rest, written apart the next time.
+    #[test]
+    fn emphasis_stays_open_across_spaces_after_an_address() {
+        for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
+            assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
     }
 
