@@ -1723,8 +1723,7 @@ fn find_wide_run(s: &str, delim: &str) -> Option<usize> {
 fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
     let b = s.as_bytes();
     let mut from = 0;
-    while let Some(k) = s[from..].find(delim) {
-        let at = from + k;
+    while let Some(at) = next_delim(s, from, delim) {
         // (`\_` is the character, not a delimiter; in code a backslash is itself)
         let literal = |i: usize| ch != b'`' && escaped(b, i);
         if literal(at) { from = at + 1; continue }
@@ -1742,6 +1741,32 @@ fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
     None
 }
 
+/// Where `delim` next is in `s` from `from`, past code spans (a code span's characters are its
+/// words, CommonMark) unless it is a code span's.
+fn next_delim(s: &str, mut from: usize, delim: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    loop {
+        let at = from + s.get(from..)?.find(delim)?;
+        let tick = if delim.starts_with('`') { None } else { s[from..at].find('`').map(|k| from + k).filter(|&k| !escaped(b, k)) };
+        let Some(k) = tick else { return Some(at) };
+        from = code_span_end(b, k);
+    }
+}
+
+/// The end of the code span whose backticks start at `at` (just past them where none close it).
+fn code_span_end(b: &[u8], at: usize) -> usize {
+    let run = |at: usize| b[at..].iter().take_while(|&&x| x == b'`').count();
+    let n = run(at);
+    let mut j = at + n;
+    while j < b.len() {
+        if b[j] != b'`' { j += 1; continue }
+        let m = run(j);
+        if m == n { return j + m }
+        j += m;
+    }
+    at + n
+}
+
 /// Whether the byte at `at` follows an odd number of backslashes.
 fn escaped(b: &[u8], at: usize) -> bool {
     b[..at].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
@@ -1754,8 +1779,7 @@ fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
     let b = s.as_bytes();
     let n = delim.len();
     let mut from = 0;
-    while let Some(k) = s[from..].find(delim) {
-        let at = from + k;
+    while let Some(at) = next_delim(s, from, delim) {
         if escaped(b, at) { from = at + 1; continue }
         let len = b[at..].iter().take_while(|&&x| x == ch).count();
         if at > 0 && (b[at - 1] != ch || escaped(b, at - 1)) {
@@ -1784,19 +1808,7 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
             // (`\[`, `\]` are the brackets themselves, as the writer escapes them)
             b'[' | b']' if escaped(b, k - 1) => {}
             // A code span's brackets are its words (CommonMark): past it.
-            b'`' if !escaped(b, k - 1) => {
-                let run = |at: usize| b[at..].iter().take_while(|&&x| x == b'`').count();
-                let n = run(k - 1);
-                let (mut j, mut end) = (k - 1 + n, None);
-                while j < b.len() {
-                    if b[j] != b'`' { j += 1; continue }
-                    let m = run(j);
-                    if m == n { end = Some(j + m); break }
-                    j += m;
-                }
-                // (one no run closes is its backticks alone)
-                k = end.unwrap_or(k - 1 + n);
-            }
+            b'`' if !escaped(b, k - 1) => k = code_span_end(b, k - 1),
             b'[' => depth += 1,
             b']' => {
                 depth -= 1;

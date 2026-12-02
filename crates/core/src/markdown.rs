@@ -2296,6 +2296,15 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: emphasis around code holding its delimiter ended inside the code.
+    #[test]
+    fn emphasis_around_code_with_its_marker_reads_back() {
+        let doc = crate::docxml::parse("<title></title><ul><li><em><u><code>*</code></u></em> <b><code>a**b</code></b> <del><code>~~</code></del></li></ul>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- *<u>`*`</u>* **`a**b`** ~~`~~`~~\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+    }
+
     /// Found by the format fuzzer: emphasis ending in an escaped `*` was closed and opened again
     /// before more of it (`*\***…*`), which reads otherwise.
     #[test]
