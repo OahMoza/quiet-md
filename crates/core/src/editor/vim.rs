@@ -933,6 +933,9 @@ impl VimState {
 
     /// After the view finishes a `MoveVertical`, keep `head` clamped onto valid characters.
     pub fn post_vertical_move(&mut self, core: &mut Core) {
+        if self.is_visual() {
+            core.sel.head = within(core, core.sel.anchor, core.sel.head);
+        }
         if self.mode != VimMode::Insert {
             self.clamp_normal_caret(core);
         }
@@ -945,7 +948,7 @@ impl VimState {
             p = step_motion(core, p, &m, clamp);
         }
         if extend {
-            core.sel.head = p;
+            core.sel.head = within(core, core.sel.anchor, p);
         } else {
             core.sel = Selection::caret(p);
         }
@@ -958,6 +961,7 @@ impl VimState {
         for _ in 0..count.max(1) {
             p = step_motion(core, p, m, false);
         }
+        p = within(core, start, p);
         if matches!(m, Motion::HeadingNext) && p.block != start.block && p.offset == 0 {
             let us = core.units();
             if let Some(ei) = us.iter().position(|u| u.id == p.block)
@@ -1110,7 +1114,7 @@ impl VimState {
                 for _ in 1..count {
                     end_pos = step_motion(core, end_pos, &Motion::Down, false);
                 }
-                let end = line_end_pos(core, end_pos);
+                let end = line_end_pos(core, within(core, h, end_pos));
                 self.apply_operator_range(core, op, (start, end), true)
             }
         }
@@ -1436,6 +1440,7 @@ impl VimState {
         let dest = Pos::new(target.block, target.range.start);
         if let Some(op) = op {
             let start = core.sel.head;
+            let dest = within(core, start, dest);
             let range = order_pair(core, start, dest);
             let changed = self.apply_operator_range(core, op, range, false);
             if op == Operator::Change {
@@ -1447,7 +1452,7 @@ impl VimState {
         }
         if let Some(vm) = visual {
             self.mode = vm;
-            core.sel.head = dest;
+            core.sel.head = within(core, core.sel.anchor, dest);
             return FlashKeyResult::Jumped { changed: true };
         }
         core.sel = Selection::caret(dest);
@@ -1926,6 +1931,25 @@ fn order_pair_in(units: &[crate::editor::core::Unit], a: Pos, b: Pos) -> (Pos, P
     if (ai, a.offset) <= (bi, b.offset) { (a, b) } else { (b, a) }
 }
 
+/// `to`, kept in the table cell `from` is in (or in the text outside tables): a Visual
+/// selection or an operator's range never reaches across a table's edge, as a mouse
+/// selection doesn't. Past the edge it stops at the last place before it.
+fn within(core: &Core, from: Pos, to: Pos) -> Pos {
+    let home = core.cell_of(from.block);
+    if core.cell_of(to.block) == home {
+        return to;
+    }
+    let us = core.units();
+    let at = |p: Pos| us.iter().position(|u| u.id == p.block);
+    let (Some(fi), Some(ti)) = (at(from), at(to)) else { return from };
+    let back = if ti > fi {
+        us[fi..ti].iter().rev().find(|u| core.cell_of(u.id) == home).map(|u| Pos::new(u.id, core.len_of(u.id)))
+    } else {
+        us[ti + 1..=fi].iter().find(|u| core.cell_of(u.id) == home).map(|u| Pos::new(u.id, 0))
+    };
+    back.unwrap_or(from)
+}
+
 fn order_pair(core: &Core, a: Pos, b: Pos) -> (Pos, Pos) {
     order_pair_in(&core.units(), a, b)
 }
@@ -2380,5 +2404,33 @@ mod tests {
         assert_eq!(core.doc.blocks[0].text.text, "ABc 中D");
         type_seq(&mut vim, &mut core, "u");
         assert_eq!(core.doc.blocks[0].text.text, "ABc 中d");
+    }
+
+    /// Found by the fuzzer: from inside a table cell, `vGd` merged the paragraph after the table
+    /// into the cell and emptied the cell beside it, and `dgg` deleted the whole table. A Visual
+    /// selection and an operator's motion stop at the cell's edge (as a mouse selection does), and
+    /// one in the text outside stops before the table.
+    #[test]
+    fn operators_and_visual_stay_in_their_table_cell() {
+        let flat = |c: &Core| crate::docxml::serialize(&c.doc).lines().map(str::trim).filter(|l| l.starts_with("<p") || l.starts_with("<tr")).collect::<Vec<_>>().join(" ");
+        for (keys, from, want) in [
+            ("vGd", "cell one", "<p>before</p> <tr><td><p>ce</p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("vggd", "cell one", "<p>before</p> <tr><td><p>l one</p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("dG", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("dgg", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("d}", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("vwwwd", "before", "<p>be</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            ("vbbbd", "after", "<p>before</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>er</p>"),
+            ("2dd", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
+        ] {
+            let mut core = Core::new(crate::docxml::parse("<title>T</title><p>before</p><table><tr><td><p>cell one</p></td><td><p>c2</p></td></tr></table><p>after</p>").unwrap());
+            let mut at = None;
+            core.doc.for_each_block(|b| if b.text.text == from { at = Some(b.id) });
+            core.sel = Selection::caret(Pos::new(at.unwrap(), 2));
+            let mut vim = VimState::default();
+            vim.enter_normal(&mut core);
+            type_seq(&mut vim, &mut core, keys);
+            assert_eq!(flat(&core), want, "{keys} from {from:?}");
+        }
     }
 }
