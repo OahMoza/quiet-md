@@ -1509,7 +1509,9 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
         // (a `$` wherever it might open an equation, the marks written around these words being
         // where one may start or end: money too, `$5` being one up to a `$` after it)
         // (a line break is written `<br>`: no space)
-        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && line[i + 1..].starts_with(|n: char| !n.is_whitespace() || n == '\n');
+        // (and one only where a `$` after it might close it)
+        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && line[i + 1..].starts_with(|n: char| !n.is_whitespace() || n == '\n')
+            && line[i + 1..].contains('$');
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some() || c == '$' && math() {
             out.push('\\');
         }
@@ -2468,6 +2470,9 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><ol><li><em>$http://a.b/c?d=1&amp;e=2]1.$</em> $x$ costs $5 and $$y$$</li></ol>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "1. *\\$http://a.b/c?d=1&e=2\\]1.$* \\$x$ costs \\$5 and \\$\\$y$$\n");
+        // (with no `$` after it, none: it can't open one)
+        let doc = crate::docxml::parse("<title></title><p>costs $5</p>").unwrap();
+        assert_eq!(write_file(&doc, "", None), "costs $5\n");
         let doc = crate::docxml::parse("<title></title><ol><li><a href=\"mailto:a@b.c\"><b><del>$é$</del></b></a><code>é</code></li></ol>").unwrap();
         assert_eq!(write_file(&doc, "", None), "1. [**~~\\$é$~~**](mailto:a@b.c)`é`\n");
         // (the address gets its link, as any in words)
