@@ -677,7 +677,7 @@ impl Editor {
         self.cat_generation = None;
         self.cat_width.0 = None;
         self.ro_doc = self.read_only.then(|| self.core.doc.clone());
-        self.vim = Default::default();
+        self.vim.reset_for_document();
         (self.which_key.0, self.which_key.1) = (false, None);
         self.follow_open_board(board_at, cx);
         self.refresh_find(false, cx);
@@ -1881,6 +1881,7 @@ impl Editor {
         } else {
             self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
             self.core.backspace();
+            self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Backspace);
         }
         self.toolbar_hidden = true;
         self.changed(window, cx);
@@ -1987,9 +1988,11 @@ impl Editor {
             let indent: String = text[line_start..h.offset].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
             self.core.break_coalescing();
             self.core.insert_text(&format!("\n{indent}"));
+            self.vim.note_inserted_text(&format!("\n{indent}"));
             self.core.break_coalescing();
-        } else if !self.core.markdown_enter_shortcut() {
-            self.core.enter();
+        } else {
+            if !self.core.markdown_enter_shortcut() { self.core.enter(); }
+            self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Enter);
         }
         self.changed(window, cx);
     }
