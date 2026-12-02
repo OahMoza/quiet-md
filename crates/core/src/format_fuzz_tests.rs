@@ -549,7 +549,13 @@ fn markdown_file_kept(seed: u64) {
         if b.kind.has_text() && !matches!(b.kind, BlockKind::Code { .. }) { b.text.push(" 改", Marks::default()) }
     }
     let out = save_markdown(&edited, &text);
-    let canon = |d: &Document| write_file(d, "", None);
+    // (where what Markdown can't hold is in it, see `lossy`, as that settles)
+    let lossy = lossy(&edited.blocks);
+    let canon = |d: &Document| {
+        let mut s = write_file(d, "", None);
+        if lossy { for _ in 0..4 { s = write_file(&parse_file(&s, "t", None), "", None) } }
+        s
+    };
     let back = parse_file(&out, "t", None);
     assert!(canon(&back) == canon(&edited), "seed {seed}: an edited Markdown file doesn't read back as edited, {}\n--- file\n{text}\n--- saved\n{out}",
         first_difference(&canon(&edited), &canon(&back)));
