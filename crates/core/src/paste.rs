@@ -1776,15 +1776,32 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     }
     let mut depth = 0;
     let mut close = None;
-    for (k, &c) in b.iter().enumerate() {
+    let mut k = 0;
+    while k < b.len() {
+        let c = b[k];
+        k += 1;
         match c {
             // (`\[`, `\]` are the brackets themselves, as the writer escapes them)
-            b'[' | b']' if escaped(b, k) => {}
+            b'[' | b']' if escaped(b, k - 1) => {}
+            // A code span's brackets are its words (CommonMark): past it.
+            b'`' if !escaped(b, k - 1) => {
+                let run = |at: usize| b[at..].iter().take_while(|&&x| x == b'`').count();
+                let n = run(k - 1);
+                let (mut j, mut end) = (k - 1 + n, None);
+                while j < b.len() {
+                    if b[j] != b'`' { j += 1; continue }
+                    let m = run(j);
+                    if m == n { end = Some(j + m); break }
+                    j += m;
+                }
+                // (one no run closes is its backticks alone)
+                k = end.unwrap_or(k - 1 + n);
+            }
             b'[' => depth += 1,
             b']' => {
                 depth -= 1;
                 if depth == 0 {
-                    close = Some(k);
+                    close = Some(k - 1);
                     break;
                 }
             }

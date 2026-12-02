@@ -2295,6 +2295,17 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: a link's words of code holding `]` ended the link there.
+    #[test]
+    fn a_links_code_may_hold_a_bracket() {
+        let doc = crate::docxml::parse("<title></title><ul><li><a href=\"#标题\"><b><code>]</code></b></a> <a href=\"https://a.b\"><code>a]`b</code>c</a></li></ul>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- [**`]`**](#标题) [``a]`b``](https://a.b)[c](https://a.b)\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        // (a code span going past the bracket is code, CommonMark too)
+        assert_eq!(crate::docxml::serialize(&parse_file("[a`](https://a.b) `b]\n", "", None)), "<title></title>\n<p>[a<code>](https://a.b) </code>b]</p>\n");
+    }
+
     /// Found by the format fuzzer: a bare address with words right after it that it would run on
     /// into (`#**$**`, `*Z*`) read back longer.
     #[test]
