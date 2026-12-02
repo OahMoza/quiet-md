@@ -1550,10 +1550,12 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     }
     let mut out = String::new();
     // (the spaces the last run kept outside its markers, to take back in when the next goes on with them)
-    let mut held = 0;
+    let mut held_next = 0;
     // (where a bare address was written, and its link)
     let mut bare_at: Option<(usize, String)> = None;
     for (m, s) in runs {
+        // (only just after it: a run written other than below keeps none)
+        let mut held = std::mem::take(&mut held_next);
         if s.is_empty() {
             continue;
         }
@@ -1657,7 +1659,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         if bare && x == body { bare_at = Some((out.len(), m.link.clone().unwrap_or_default())) }
         out.push_str(&x);
         out.push_str(trail);
-        held = trail.len();
+        held_next = trail.len();
     }
     if display_math {
         return out.replace("$$<br>", "$$\n").replace("<br>$$", "\n$$");
@@ -2295,6 +2297,19 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: a run written apart (spaces alone, a wiki link) after one that
+    /// kept spaces outside its markers left those counted, and the next cut into a character.
+    #[test]
+    fn spaces_kept_outside_markers_count_only_for_the_next_run() {
+        let mut t = RichText::default();
+        t.push("a\u{a0}", Marks { bold: true, ..Default::default() });
+        t.push("页", Marks { link: Some("quiet-wiki:页".into()), ..Default::default() });
+        t.push("\u{a0}", Marks { bold: true, ..Default::default() });
+        t.push("b", Marks { bold: true, ..Default::default() });
+        let doc = Document { blocks: vec![Block::new(BlockKind::Text, t)], ..Default::default() };
+        assert_eq!(write_file(&doc, "", None), "**a**\u{a0}[[页]]\u{a0}**b**\n");
     }
 
     /// Found by the format fuzzer: a sized picture's caption with spaces at an end was written so
