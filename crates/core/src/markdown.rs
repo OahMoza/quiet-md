@@ -1557,8 +1557,6 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     let mut out = String::new();
     // (the spaces the last run kept outside its markers, to take back in when the next goes on with them)
     let mut held_next = 0;
-    // (where a bare address was written, and its link)
-    let mut bare_at: Option<(usize, String)> = None;
     // (the line's words, for what they hold across runs: an equation's `$`s)
     let line: String = runs.iter().map(|(_, s)| s.as_str()).collect();
     let mut off = 0;
@@ -1610,6 +1608,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             // `[^1](x)` would read back as a link: that one is escaped.
             for span in EMBED.find_iter(body).filter(|m| !(m.as_str().starts_with("[^") && body[m.end()..].starts_with('('))) {
                 escaped.push_str(&escape_in(&line, at + lead.len() + end..at + lead.len() + span.start()));
+                run_on(&mut escaped, span.as_str());
                 escaped.push_str(span.as_str());
                 end = span.end();
             }
@@ -1659,20 +1658,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             }
             break;
         }
-        // A bare address the words after would run on from is written as a link (`[…](…)`).
-        // (one the run's spaces end, or that is no longer last, is as it was)
-        if let Some((at, href)) = bare_at.take() && out.get(at..).is_some_and(|u| crate::paste::bare_url(u) == Some(u.len()))
-            && crate::paste::bare_url(&format!("{}{lead}{x}", &out[at..])) != Some(out.len() - at) {
-            let url = out.split_off(at);
-            out.push_str(&format!("[{}]({})", escape(&url), href.replace(' ', "%20").replace(')', "%29")));
-        }
+        run_on(&mut out, &format!("{lead}{x}"));
         out.push_str(lead);
-        if bare && x == body { bare_at = Some((out.len(), m.link.clone().unwrap_or_default())) }
-        // (so is an address in plain words, which reads back as a link anyway)
-        else if m == Md::default() && let Some(p) = x.char_indices().map(|(p, _)| p).find(|&p| !x[..p].ends_with(char::is_alphanumeric) && crate::paste::bare_url(&x[p..]) == Some(x.len() - p)) {
-            let url = &x[p..];
-            bare_at = Some((out.len() + p, if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() }));
-        }
         out.push_str(&x);
         out.push_str(trail);
         held_next = trail.len();
@@ -1681,6 +1668,19 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         return out.replace("$$<br>", "$$\n").replace("<br>$$", "\n$$");
     }
     out.replace('\n', "<br>")
+}
+
+/// An address `out` ends with (a bare link's, or one in words, which reads back as a link anyway)
+/// that `next` would run on into when read, written as a link, `[…](…)`, to end where it does.
+fn run_on(out: &mut String, next: &str) {
+    let word = out.len() - out.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    let start = out.len() - word;
+    let Some(p) = out[start..].char_indices().map(|(p, _)| start + p)
+        .find(|&p| !out[..p].ends_with(char::is_alphanumeric) && crate::paste::bare_url(&out[p..]) == Some(out.len() - p)) else { return };
+    if crate::paste::bare_url(&format!("{}{next}", &out[p..])) == Some(out.len() - p) { return }
+    let url = out.split_off(p);
+    let href = if url.starts_with("www.") { format!("https://{url}") } else { url.clone() };
+    out.push_str(&format!("[{}]({})", escape(&url), href.replace(' ', "%20").replace(')', "%29")));
 }
 
 /// What a document holds that a Markdown file of it (`write_file`, read back
@@ -2398,7 +2398,9 @@ mod tests {
         assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
         // An address in words, not yet a link, is written as the link it reads back as.
         for (xml, md) in [("http://a.b/c?d=1&amp;e=2#<b>$</b>", "[http://a.b/c?d=1&e=2#](http://a.b/c?d=1&e=2#)**$**\n"), ("see www.a.bc<em>x</em> y", "see [www.a.bc](https://www.a.bc)*x* y\n"),
-            ("http://a.b/c?d=1&amp;e=2<a href=\"https://a.com\"><code>=</code></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2)[`=`](https://a.com)\n"), ("http://a.b/c <b>x</b>", "http://a.b/c **x**\n")] {
+            ("http://a.b/c?d=1&amp;e=2<a href=\"https://a.com\"><code>=</code></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2)[`=`](https://a.com)\n"), ("http://a.b/c <b>x</b>", "http://a.b/c **x**\n"),
+            // (in emphasis going on, before a footnote)
+            ("<em>http://a.b/c^|<del>-</del></em>", "*[http://a.b/c^|](http://a.b/c^|)~~-~~*\n"), ("http://a.b/c2a<footnote-ref id=\"note\"/>", "[http://a.b/c2a](http://a.b/c2a)[^note]\n")] {
             let once = write_file(&crate::docxml::parse(&format!("<title></title><p>{xml}</p>")).unwrap(), "", None);
             assert_eq!(once, md);
             assert_eq!(write_file(&parse_file(&once, "", None), "", None), md);
