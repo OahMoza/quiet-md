@@ -1433,10 +1433,10 @@ fn hold_end(s: String) -> String {
 }
 
 /// `s` with the spaces and tabs it starts with as character references where a reader drops
-/// them: all of them after a heading's or an item's marker (`all`), a paragraph's tabs (its
-/// spaces a file keeps).
+/// them: all of them (no-break spaces too) after a heading's or an item's marker (`all`), a
+/// paragraph's tabs (its spaces a file keeps).
 fn hold_lead(s: String, all: bool) -> String {
-    let n = s.len() - s.trim_start_matches([' ', '\t']).len();
+    let n = s.len() - if all { s.trim_start() } else { s.trim_start_matches([' ', '\t']) }.len();
     if n == 0 || !all && !s[..n].contains('\t') { return s }
     format!("{}{}", s[..n].chars().map(|c| format!("&#{};", c as u32)).collect::<String>(), &s[n..])
 }
@@ -2291,9 +2291,9 @@ mod tests {
     /// read as one space.
     #[test]
     fn leading_spaces_and_tabs_stay() {
-        let doc = crate::docxml::parse("<title></title><p>\t&amp;</p><p>a\t\tb</p><p>   lead</p><h2> 中</h2><ul><li>  </li><li>\t a</li></ul><checkbox done=\"false\">  x</checkbox><blockquote><p>\tq</p></blockquote>").unwrap();
+        let doc = crate::docxml::parse("<title></title><p>\t&amp;</p><p>a\t\tb</p><p>   lead</p><h2> 中</h2><h3>\u{a0}-</h3><ul><li>  </li><li>\t a</li></ul><checkbox done=\"false\">  x</checkbox><blockquote><p>\tq</p></blockquote>").unwrap();
         let md = write_file(&doc, "", None);
-        assert_eq!(md, "&#9;&\n\na\t\tb\n\n   lead\n\n## &#32;中\n\n- &#32;&#32;\n- &#9;&#32;a\n- [ ] &#32;&#32;x\n\n> &#9;q\n");
+        assert_eq!(md, "&#9;&\n\na\t\tb\n\n   lead\n\n## &#32;中\n\n### &#160;-\n\n- &#32;&#32;\n- &#9;&#32;a\n- [ ] &#32;&#32;x\n\n> &#9;q\n");
         let back = parse_file(&md, "", None);
         assert_eq!(crate::docxml::serialize(&back), crate::docxml::serialize(&doc));
         assert_eq!(write_file_with(&back, "", &Options { original: Some(&md), ..Default::default() }).text, md);
