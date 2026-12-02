@@ -1447,8 +1447,11 @@ fn hold_lead(s: String, all: bool) -> String {
 }
 
 /// `s` (a block's text as written) with what would open another block at
-/// its start escaped: `# `, `> `, `- `, `+ `, `1. `, `1) `, `---`.
+/// its start escaped: `# `, `> `, `- `, `+ `, `1. `, `1) `, `---`; after spaces too, which a
+/// file keeps at a paragraph's start but are no indentation to a reader.
 fn hold_start(s: String) -> String {
+    let lead = s.len() - s.trim_start_matches([' ', '\t']).len();
+    if lead > 0 { return format!("{}{}", &s[..lead], hold_start(s[lead..].to_string())) }
     let rest = |n: usize| s[n..].chars().next().is_none_or(|c| c == ' ' || c == '\t');
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     let hashes = s.bytes().take_while(|&b| b == b'#').count();
@@ -2230,6 +2233,16 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a paragraph starting with spaces, then words a block opens
+    /// with, read back as that block.
+    #[test]
+    fn words_like_a_block_after_spaces_stay_words() {
+        let doc = crate::docxml::parse("<title></title><p> # x</p><p>    - y</p><p>  &gt; z</p><p> 1. w</p><p> #</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, " \\# x\n\n    \\- y\n\n  \\> z\n\n 1\\. w\n\n \\#\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
     }
 
     /// Found by the format fuzzer: inline code of a backtick was written `` ````` ``, which reads
