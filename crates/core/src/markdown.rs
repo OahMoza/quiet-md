@@ -250,16 +250,17 @@ impl Writer<'_> {
             // Bullets and to-dos are both `- ` items: one list (Obsidian's `- [/]` read as a bullet among to-dos stays in it).
             let dash = |k: &BlockKind| matches!(k, BlockKind::Bullet | BlockKind::Todo { .. });
             let same = prev.is_some_and(|p| std::mem::discriminant(p) == std::mem::discriminant(&b.kind) || dash(p) && dash(&b.kind)) && !matches!(b.kind, BlockKind::Ordered { seq: Some(_) });
-            prev = Some(&b.kind);
-            match &b.kind {
-                BlockKind::Ordered { seq: Some(n) } => seq = *n,
-                BlockKind::Ordered { seq: None } => seq = if prev_list && seq > 0 { seq + 1 } else { 1 },
-                _ => seq = 0,
-            }
-            let s = self.block(b, seq);
+            let n = match &b.kind {
+                BlockKind::Ordered { seq: Some(n) } => *n,
+                BlockKind::Ordered { seq: None } => if prev_list && seq > 0 { seq + 1 } else { 1 },
+                _ => 0,
+            };
+            let s = self.block(b, n);
+            // A block written as nothing (a countdown) leaves the list around it as it was.
             if s.is_empty() && !list {
                 continue;
             }
+            (prev, seq) = (Some(&b.kind), n);
             let sep = if out.is_empty() { "" } else if list && prev_list && same { "\n" } else { "\n\n" };
             out.push(Piece { sep, text: s, para: b.kind == BlockKind::Text && b.children.is_empty(), list });
             prev_list = list;
@@ -2215,6 +2216,16 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a block Markdown has nothing for (a countdown) between two list
+    /// items split them into two lists, which read back (without it) as one.
+    #[test]
+    fn a_block_written_as_nothing_leaves_its_list_alone() {
+        let doc = crate::docxml::parse("<title></title><checkbox done=\"true\">a</checkbox><countdown duration=\"60\" start-time=\"0\" notify=\"true\" color=\"#FF8800\" timing=\"duration\"/><ul><li>b</li></ul><ol><li>c</li></ol><sub-page-list/><ol><li>d</li></ol>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- [x] a\n- b\n\n1. c\n2. d\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: bold text then bold underlined text was written `**d****<u>中</u>**`,
