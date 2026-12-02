@@ -268,8 +268,12 @@ impl Writer<'_> {
             if s.is_empty() && !list {
                 continue;
             }
-            // Under a list, a paragraph's first space would make it the last item's (a file keeps the others).
-            let s = match s.strip_prefix(' ') { Some(rest) if prev_list && !list && self.opts.file && b.kind == BlockKind::Text => format!("&#32;{rest}"), _ => s };
+            // Under a list, a paragraph's first space would make it the last item's (a file keeps the
+            // others; an export, which keeps no spaces at a block's ends, none).
+            let s = match s.strip_prefix(' ') {
+                Some(rest) if prev_list && !list && b.kind == BlockKind::Text => if self.opts.file { format!("&#32;{rest}") } else { rest.trim_start_matches(' ').to_string() },
+                _ => s,
+            };
             (prev, seq) = (Some(&b.kind), n);
             let sep = if out.is_empty() { "" } else if list && prev_list && same { "\n" } else { "\n\n" };
             out.push(Piece { sep, text: s, para: b.kind == BlockKind::Text && b.children.is_empty(), list });
@@ -2404,6 +2408,14 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: 下载为 Markdown wrote a paragraph after a list starting with
+    /// spaces and then marked words (`  **^**x`) as it was, read back as the list's last item's.
+    #[test]
+    fn an_exported_paragraph_after_a_list_starts_with_no_space() {
+        let doc = crate::docxml::parse("<title></title><checkbox done=\"false\">a</checkbox><p>  <b>^</b>x</p>").unwrap();
+        assert_eq!(export(&doc, &Options::default()).text, "- [ ] a\n\n**^**x\n");
     }
 
     /// Found by the format fuzzer: a file of front matter alone, its closing `---` last with no
