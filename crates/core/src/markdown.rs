@@ -2232,12 +2232,13 @@ mod tests {
     }
 
     /// Found by the format fuzzer: spaces and tabs a heading, an item or (tabs) a paragraph
-    /// starts with were dropped on reading, or a tab read as a space.
+    /// starts with were dropped on reading, or a tab read as a space; tabs inside a paragraph
+    /// read as one space.
     #[test]
     fn leading_spaces_and_tabs_stay() {
-        let doc = crate::docxml::parse("<title></title><p>\t&amp;</p><p>   lead</p><h2> 中</h2><ul><li>  </li><li>\t a</li></ul><checkbox done=\"false\">  x</checkbox><blockquote><p>\tq</p></blockquote>").unwrap();
+        let doc = crate::docxml::parse("<title></title><p>\t&amp;</p><p>a\t\tb</p><p>   lead</p><h2> 中</h2><ul><li>  </li><li>\t a</li></ul><checkbox done=\"false\">  x</checkbox><blockquote><p>\tq</p></blockquote>").unwrap();
         let md = write_file(&doc, "", None);
-        assert_eq!(md, "&#9;&\n\n   lead\n\n## &#32;中\n\n- &#32;&#32;\n- &#9;&#32;a\n- [ ] &#32;&#32;x\n\n> &#9;q\n");
+        assert_eq!(md, "&#9;&\n\na\t\tb\n\n   lead\n\n## &#32;中\n\n- &#32;&#32;\n- &#9;&#32;a\n- [ ] &#32;&#32;x\n\n> &#9;q\n");
         let back = parse_file(&md, "", None);
         assert_eq!(crate::docxml::serialize(&back), crate::docxml::serialize(&doc));
         assert_eq!(write_file_with(&back, "", &Options { original: Some(&md), ..Default::default() }).text, md);

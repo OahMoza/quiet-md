@@ -1205,8 +1205,9 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             i += 1;
             continue;
         }
-        // Leading spaces stay literal.
-        out.push(Block::new(BlockKind::Text, md_inline(&tabs(line.trim_end()))));
+        // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
+        let line = line.trim_end();
+        out.push(Block::new(BlockKind::Text, md_inline(&if off.file { line.to_string() } else { tabs(line) })));
         i += 1;
     }
     out
