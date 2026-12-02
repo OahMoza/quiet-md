@@ -1650,7 +1650,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
                     x.drain(..b);
                     continue;
                 }
-            } else if x.starts_with("<u>") && out[..base].ends_with("</u>") && !out[..base].ends_with("\\</u>") {
+            } else if x.starts_with("<u>") && out[..base].ends_with("</u>") && out[..base - 4].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 0 {
                 held = close(&mut out, 4);
                 lead = "";
                 x.drain(..3);
@@ -2311,6 +2311,15 @@ mod tests {
     #[test]
     fn emphasis_stays_open_across_spaces_after_an_address() {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
+            assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
+        }
+    }
+
+    /// Found by the format fuzzer: an underline ending in a backslash (`\\`) was taken for an
+    /// escaped `</u>` and closed and opened again before more of it.
+    #[test]
+    fn an_underline_ending_in_a_backslash_stays_open() {
+        for md in ["<u>\\\\http://a.b/</u>\n", "<u>a\\\\</u> b\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
     }
