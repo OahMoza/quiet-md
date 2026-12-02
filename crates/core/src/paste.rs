@@ -1758,7 +1758,7 @@ fn next_delim(s: &str, mut from: usize, delim: &str) -> Option<usize> {
     let b = s.as_bytes();
     loop {
         let at = from + s.get(from..)?.find(delim)?;
-        let tick = if delim.starts_with('`') { None } else { s[from..at].find('`').map(|k| from + k).filter(|&k| !escaped(b, k)) };
+        let tick = if delim.starts_with('`') { None } else { s[from..at].match_indices('`').map(|(k, _)| from + k).find(|&k| !escaped(b, k)) };
         let Some(k) = tick else { return Some(at) };
         from = code_span_end(b, k);
     }

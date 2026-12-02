@@ -2398,6 +2398,15 @@ mod tests {
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
+    /// Found by the format fuzzer: emphasis around code, after an escaped backtick, closed at its
+    /// marker inside the code (the escaped one was taken for the only backtick before it).
+    #[test]
+    fn code_after_an_escaped_backtick_is_passed_over() {
+        for md in ["- *<u>\\`</u>`中文*`*\n", "*\\`x^2`]*`*\n"] {
+            assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
+        }
+    }
+
     /// Found by the format fuzzer: code's spaces at its ends were written outside it, as
     /// emphasis's are, and the file was written afresh on saving untouched.
     #[test]
