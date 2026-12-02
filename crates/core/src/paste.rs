@@ -1186,7 +1186,8 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             }
             // In a Markdown file edited as itself too: the callout keeps its `[!type]` (`md`) to be written back.
             if let Some(b) = md_callout(&sub, off) { out.push(b); continue; }
-            let kids = md_blocks(&sub, Off { quote: true, ..off }, None);
+            // A file's `> >` is a quote in the quote (a paste's stays words).
+            let kids = md_blocks(&sub, Off { quote: !off.file, ..off }, None);
             if !kids.is_empty() {
                 out.push(Block::new(BlockKind::Quote, RichText::default()).with_children(kids));
             }
@@ -1282,7 +1283,7 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
         rest[0] = body;
         (e.to_string(), "orange", None, rest, None)
     };
-    let mut kids = md_blocks(&rest, Off { quote: true, ..off }, None);
+    let mut kids = md_blocks(&rest, Off { quote: !off.file, ..off }, None);
     if let Some(t) = title {
         let mut t = md_inline(&t);
         let n = t.len();
