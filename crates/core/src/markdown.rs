@@ -1399,9 +1399,14 @@ fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
 fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
     let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
     let mut cell = |c: &TableCell| {
-        let parts: Vec<String> = c.blocks.iter().map(|b| inline(&b.text, files)).filter(|s| !s.is_empty()).collect();
+        // Its paragraphs are lines of one (`<br>` between), as read back: written as one, escaped alike.
+        let mut text = RichText::default();
+        for b in c.blocks.iter().filter(|b| !inline(&b.text, files).is_empty()) {
+            if !text.is_empty() { text.push("\n", Marks::default()) }
+            text.append(&b.text);
+        }
         // A reader drops the spaces around a cell's words: a file holds them (`&#32;`).
-        let s = parts.join("<br>").replace('|', "\\|");
+        let s = inline(&text, files).replace('|', "\\|");
         if file { hold_end(hold_lead(s, true)) } else { s }
     };
     let mut row = |r: &Vec<TableCell>| {
@@ -1510,7 +1515,7 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
         // where one may start or end: money too, `$5` being one up to a `$` after it)
         // (a line break is written `<br>`: no space)
         // (and one only where a `$` after it might close it)
-        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && line[i + 1..].starts_with(|n: char| !n.is_whitespace() || n == '\n')
+        let math = || (i == r.start || crate::paste::math_boundary(line[..i].chars().last())) && !line[i + 1..].starts_with(' ')
             && line[i + 1..].contains('$');
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some() || c == '$' && math() {
             out.push('\\');
@@ -2374,6 +2379,17 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><callout emoji=\"💡\" md-type=\"warning-\"><datatable src=\"a.sqlite\" height=\"258\"/><p><a href=\"https://a.com/\"><b>'</b></a></p></callout>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: a table cell's paragraphs were written each on its own, then
+    /// joined (`<br>`): read back as one, its `$`s were escaped otherwise; and a `$` before a
+    /// no-break space opens an equation as read.
+    #[test]
+    fn a_cells_paragraphs_are_written_as_one() {
+        let doc = crate::docxml::parse("<title></title><table><tr><td><p><b>$</b></p><p>$</p><p></p><p>a</p></td></tr></table><p>$\u{a0}!<a href=\"#标题\">é*1.$</a></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "| **\\$**<br>$<br>a |\n| --- |\n\n\\$\u{a0}\\![é\\*1.$](#标题)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
