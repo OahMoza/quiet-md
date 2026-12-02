@@ -291,7 +291,8 @@ impl Writer<'_> {
         };
         // A centred paragraph of one equation is a display equation (`$$` on lines of its own, as read), one line or several.
         let lone = (b.kind == BlockKind::Text && b.align == Align::Center && b.text.text.chars().count() == 1)
-            .then(|| b.text.spans().next().and_then(|(_, m)| m.inline.as_ref().and_then(Inline::equation).map(str::to_string))).flatten();
+            .then(|| b.text.spans().next().and_then(|(_, m)| m.inline.as_ref().and_then(Inline::equation).map(str::to_string))).flatten()
+            .filter(|src| !src.trim().is_empty());
         let text = match lone { Some(src) => format!("$$\n{src}\n$$"), None => text };
         let text = match &b.kind {
             BlockKind::Text | BlockKind::Heading { .. } | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } if self.opts.file => hold_lead(text, b.kind != BlockKind::Text),
@@ -2349,6 +2350,11 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "a[***$***](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        // a display one too (a centred paragraph of it alone)
+        let doc = crate::docxml::parse("<title></title><p align=\"center\"><latex/></p><p>b</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        assert!(!md.contains('$'), "{md}");
     }
 
     /// Found by the format fuzzer: a picture's caption with `](` in it, escaped, ended its alt there.
