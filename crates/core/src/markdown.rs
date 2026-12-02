@@ -2218,6 +2218,17 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: a code block in a list item lost its blank lines, and with two in
+    /// a row the item ended there, the rest of the code read as paragraphs and a fence.
+    #[test]
+    fn a_code_block_in_an_item_keeps_its_blank_lines() {
+        let doc = crate::docxml::parse("<title></title><ul><li>a<pre lang=\"bash\"><code>x\n\n\ny\n\nz</code></pre><p>b</p></li></ul><p>c</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- a\n    ```bash\n    x\n\n\n    y\n\n    z\n    ```\n\n    b\n\nc\n");
+        let back = parse_file(&md, "", None);
+        assert_eq!(crate::docxml::serialize(&back), crate::docxml::serialize(&doc));
+    }
+
     /// Found by the format fuzzer: a block Markdown has nothing for (a countdown) between two list
     /// items split them into two lists, which read back (without it) as one.
     #[test]
