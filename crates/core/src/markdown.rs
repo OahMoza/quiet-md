@@ -2243,6 +2243,21 @@ mod tests {
         assert_eq!(write_file_with(&back, "", &Options { original: Some(&md), ..Default::default() }).text, md);
     }
 
+    /// Found by the format fuzzer: an empty item last in a file is written `1.`, `-` or `- [x]`
+    /// (nothing after the marker at the end of the file), which read back as words.
+    #[test]
+    fn an_empty_item_last_stays_an_item() {
+        for x in ["<ol><li></li></ol>", "<ul><li></li></ul>", "<checkbox done=\"true\"></checkbox>", "<checkbox done=\"false\"></checkbox>", "<p>a</p><ul><li>b</li><li></li></ul>"] {
+            let doc = crate::docxml::parse(&format!("<title></title>{x}")).unwrap();
+            let md = write_file(&doc, "", None);
+            assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc), "{md}");
+        }
+        let kinds = |md: &str| parse_file(md, "", None).blocks.iter().map(|b| b.kind.clone()).collect::<Vec<_>>();
+        assert_eq!(kinds("-\n\n*\n\n2)\n"), [BlockKind::Bullet, BlockKind::Bullet, BlockKind::Ordered { seq: Some(2) }]);
+        // a marker alone right under a paragraph's line doesn't interrupt it, nor is `[x]` alone a task
+        assert_eq!(kinds("a\n-\n\n[x]\n"), [BlockKind::Text, BlockKind::Text, BlockKind::Text]);
+    }
+
     /// Found by the format fuzzer: an empty heading, written `### `, read back as a paragraph
     /// of `###`, and was saved as words from then on.
     #[test]

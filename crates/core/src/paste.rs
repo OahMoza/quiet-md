@@ -955,6 +955,18 @@ fn list_item(line: &str) -> Option<(Marker, usize, &str)> {
     Some((marker, ind + mlen + usize::from(!tight), content))
 }
 
+/// `-`, `*`, `+`, `1.` or `1)` alone on its line: an empty item, as `list_item` gives one.
+fn empty_item(line: &str) -> Option<(Marker, usize, &str)> {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let marker = match rest.trim_end() {
+        "-" | "*" | "+" => Marker::Bullet,
+        m if (1..=9).contains(&digits) && matches!(&m[digits..], "." | ")") => Marker::Ordered(m[..digits].parse().ok()?),
+        _ => return None,
+    };
+    Some((marker, indent_of(line) + rest.trim_end().len() + 1, ""))
+}
+
 /// `---`, `***` or `___`, or four or five `-`, spaces anywhere. Asked of every line, so it
 /// looks without building a string.
 fn divider(line: &str) -> bool {
@@ -1017,6 +1029,11 @@ fn todo_prefix(s: &str) -> Option<(bool, &str)> {
     None
 }
 
+/// `todo_prefix` of a list item's words, which may also be an empty task (`- [ ]` and its line ends).
+fn item_todo(s: &str) -> Option<(bool, &str)> {
+    todo_prefix(s).or_else(|| match s.trim_end() { "[ ]" => Some((false, "")), "[x]" | "[X]" => Some((true, "")), _ => None })
+}
+
 fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)>>) -> Vec<Block> {
     let mut out: Vec<Block> = vec![];
     let mut i = 0;
@@ -1077,8 +1094,11 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             last_list = false;
             continue;
         }
-        if let Some((marker, col, content)) = list_item(line).filter(|(m, _, c)| {
-            let todo = todo_prefix(c).is_some();
+        // An item's marker alone is an empty item (where a file ends, nothing follows it), though
+        // not right under a paragraph's line, which it can't interrupt (CommonMark).
+        let after_block = i == 0 || lines[i - 1].trim().is_empty() || list_item(lines[i - 1]).is_some() || empty_item(lines[i - 1]).is_some();
+        if let Some((marker, col, content)) = list_item(line).or_else(|| empty_item(line).filter(|_| after_block)).filter(|(m, _, c)| {
+            let todo = item_todo(c).is_some();
             !(todo && off.todo || !todo && matches!(m, Marker::Bullet) && off.bullet || !todo && matches!(m, Marker::Ordered(_)) && off.ordered)
         }) {
             // The item's own lines: anything indented past its marker.
@@ -1104,7 +1124,7 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             // spaces in (as the writer does, and Obsidian under `- `) is not words starting with spaces.
             let base = sub.iter().filter(|l| !l.trim().is_empty()).map(|l| indent_of(l)).min().unwrap_or(col).min(col.max(4));
             let sub: Vec<&str> = sub.into_iter().map(|l| dedent(l, base)).collect();
-            let (kind, text) = match todo_prefix(content) {
+            let (kind, text) = match item_todo(content) {
                 Some((done, rest)) => (BlockKind::Todo { done }, rest),
                 None => match marker {
                     Marker::Bullet => (BlockKind::Bullet, content),
