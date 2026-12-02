@@ -282,10 +282,12 @@ impl Writer<'_> {
         let text = inline(&b.text, &mut |k| self.object_link(k));
         let text = if !self.opts.file { text } else if b.kind == BlockKind::Text && b.text.is_empty() { BLANK.into() } else if text == BLANK { format!("\\{BLANK}") } else { hold_end(text) };
         let nested = |w: &mut Self, head: String| -> String {
-            if b.children.is_empty() {
+            // (children written as nothing, a 电子表格 alone, add no line)
+            let kids = if b.children.is_empty() { String::new() } else { w.blocks(&b.children) };
+            if kids.is_empty() {
                 return head;
             }
-            format!("{head}\n{}", indent(&w.blocks(&b.children), "    "))
+            format!("{head}\n{}", indent(&kids, "    "))
         };
         // A centred paragraph of one equation is a display equation (`$$` on lines of its own, as read), one line or several.
         let lone = (b.kind == BlockKind::Text && b.align == Align::Center && b.text.text.chars().count() == 1)
@@ -2265,6 +2267,16 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: an item whose only child Markdown has nothing for was followed
+    /// by an empty line too many.
+    #[test]
+    fn children_written_as_nothing_add_no_line() {
+        let doc = crate::docxml::parse("<title></title><checkbox done=\"true\">a<sheet token=\"shtabc\"/></checkbox><ol><li seq=\"9\"><sheet token=\"shtabc\"/></li></ol><hr/>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- [x] a\n\n9. \n\n---\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a link right after a `!` was written `![…](…)`, a picture's syntax,
