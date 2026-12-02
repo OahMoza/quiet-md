@@ -1478,7 +1478,8 @@ fn hold_lead(s: String, all: bool) -> String {
 /// its start escaped: `# `, `> `, `- `, `+ `, `1. `, `1) `, `---`; after spaces too, which a
 /// file keeps at a paragraph's start but are no indentation to a reader.
 fn hold_start(s: String) -> String {
-    let lead = s.len() - s.trim_start_matches([' ', '\t']).len();
+    // (no-break spaces too: a reader trims a line of them)
+    let lead = s.len() - s.trim_start().len();
     if lead > 0 { return format!("{}{}", &s[..lead], hold_start(s[lead..].to_string())) }
     let rest = |n: usize| s[n..].chars().next().is_none_or(|c| c == ' ' || c == '\t');
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -2540,6 +2541,9 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, " \\# x\n\n    \\- y\n\n  \\> z\n\n 1\\. w\n\n \\#\n");
         assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        // after a no-break space
+        let doc = crate::docxml::parse("<title></title><p>\u{a0}&gt;</p>").unwrap();
+        assert_eq!(write_file(&doc, "", None), "\u{a0}\\>\n");
     }
 
     /// Found by the format fuzzer: inline code of a backtick was written `` ````` ``, which reads
