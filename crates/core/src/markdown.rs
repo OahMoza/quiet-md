@@ -1628,6 +1628,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         let mut lead = if own { "" } else { &s[..s.len() - s.trim_start().len()] };
         let trail = if own { "" } else { &s[s.trim_end().len()..] };
         if m.math {
+            // (an address before it would run on into its `$`)
+            let _ = run_on(&mut out, from, &s);
             out.push_str(&s);
             continue;
         }
@@ -2663,6 +2665,7 @@ mod tests {
             // (in emphasis going on, before a footnote)
             ("<em>http://a.b/c^|<del>-</del></em>", "*[http://a.b/c^|](http://a.b/c^|)~~-~~*\n"), ("http://a.b/c2a<footnote-ref id=\"note\"/>", "[http://a.b/c2a](http://a.b/c2a)[^note]\n"),
             ("http://a.b/c2a<footnote-ref id=\"1\"/><b>x</b>", "[http://a.b/c2a](http://a.b/c2a)[^1]**x**\n"),
+            ("http://a.b/c21.<latex>a&lt;b &amp; c</latex>", "[http://a.b/c21](http://a.b/c21).$a<b & c$\n"),
             // (punctuation after it is none of it; one in a link before is no address in words)
             ("http://a.b/c?d=1&amp;e=2)<a href=\"../工作/周报.xml\"><u>=</u></a>", "[http://a.b/c?d=1&e=2](http://a.b/c?d=1&e=2))[<u>=</u>](../工作/周报.xml)\n"),
             ("<a href=\"https://a.com/?x=1&amp;y=2\">.</a>http://a.b/c?d=1&amp;e=2&amp;<a href=\"https://a.com/\"><b>x</b></a>", "[.](https://a.com/?x=1&y=2)[http://a.b/c?d=1&e=2&](http://a.b/c?d=1&e=2&)[**x**](https://a.com/)\n"),
