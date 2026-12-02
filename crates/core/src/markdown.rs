@@ -1136,7 +1136,8 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
         None => canonical,
     };
     let body = if front.is_empty() { not_front_matter(body) } else { body };
-    let text = if body.trim().is_empty() { front.to_string() } else { format!("{front}{body}") };
+    // (front matter whose closing `---` ends the file has no line break after it to start the body on)
+    let text = if body.trim().is_empty() { front.to_string() } else if front.is_empty() || front.ends_with('\n') { format!("{front}{body}") } else { format!("{front}\n{body}") };
     Export { text, files: w.files, generated: vec![], missing: 0 }
 }
 
@@ -2403,6 +2404,18 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: a file of front matter alone, its closing `---` last with no
+    /// line break, saved with words added had them on that line (`--- 改`): no front matter then.
+    #[test]
+    fn words_after_front_matter_ending_the_file_start_a_line() {
+        let src = "---\na: 1\n---";
+        let mut doc = parse_file(src, "t", None);
+        doc.blocks = vec![Block::new(BlockKind::Text, RichText::plain("改"))];
+        let out = write_file_with(&doc, front_matter(src).0, &Options { original: Some(src), ..Default::default() }).text;
+        assert_eq!(out, "---\na: 1\n---\n改\n");
+        assert_eq!(front_matter(&out).0, "---\na: 1\n---\n");
     }
 
     /// Found by the format fuzzer: an Obsidian callout's first line all in bold with an object in
