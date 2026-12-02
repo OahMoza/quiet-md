@@ -1519,6 +1519,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
     let mut runs: Vec<(Md, String)> = vec![];
     let mut display_math = false;
     for (r, m) in t.spans() {
+        let mut button = None;
         let s = match m.inline.as_ref().and_then(Inline::equation) {
             Some(src) if src.contains('\n') => {
                 display_math = true;
@@ -1531,11 +1532,9 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
                 Some(obj) => {
                     // An 打开超链接 button exports as a link.
                     let (text, link) = crate::docxml::raw_summary(&obj.xml);
-                    let s = match link.filter(|l| matches!(obj.kind, InlineKind::Button(_)) && crate::paste::link_ok(l)) {
-                        Some(l) => format!("[{text}]({l})"),
-                        None => text,
-                    };
-                    t.text[r].chars().map(|_| s.clone()).collect()
+                    // (its words written as a link's, not as words with brackets in them)
+                    button = link.filter(|l| matches!(obj.kind, InlineKind::Button(_)) && crate::paste::link_ok(l));
+                    t.text[r].chars().map(|_| text.clone()).collect()
                 }
                 None => t.text[r].to_string(),
             },
@@ -1547,7 +1546,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             strike: m.strike,
             underline: m.underline,
             code: m.code,
-            link: file_link.or_else(|| m.link.clone().filter(|url| crate::paste::link_ok(url) || crate::paste::relative_link(url) || url.starts_with("quiet-wiki:"))),
+            link: file_link.or(button).or_else(|| m.link.clone().filter(|url| crate::paste::link_ok(url) || crate::paste::relative_link(url) || url.starts_with("quiet-wiki:"))),
             math: m.inline.as_ref().and_then(Inline::equation).is_some(),
         };
         match runs.last_mut() {
@@ -2314,6 +2313,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: a 打开超链接 button, meant to be written as a link, was written
+    /// as words with brackets escaped, `\[é'\](https://…)`, whose address ran on into what followed.
+    #[test]
+    fn a_link_button_is_written_as_a_link() {
+        let doc = crate::docxml::parse("<title></title><p><button action=\"OpenLink\" src=\"https://x.cn/?a=1&amp;b\" background-color=\"light-blue\">é'*</button><em>h</em> <button action=\"FollowPage\">跟</button></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "[é'\\*](https://x.cn/?a=1&b)*h* 跟\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: words like an equation, `$…$`, read back as one.
