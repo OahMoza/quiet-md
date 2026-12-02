@@ -1539,7 +1539,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
         // Emphasis markers must hug the text: keep outer spaces outside.
         let body = s.trim();
-        let lead = &s[..s.len() - s.trim_start().len()];
+        let mut lead = &s[..s.len() - s.trim_start().len()];
         let trail = &s[s.trim_end().len()..];
         if m.math {
             out.push_str(&s);
@@ -1592,16 +1592,24 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         // Bold right after bold (italic after italic, a strike after one) that differs inside stays
         // open (`**d<u>中</u>**`): closed and opened again, the delimiters would run together into
         // `****`, which no reader takes apart. So does an underline, though `</u><u>` would read.
-        if lead.is_empty() && let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
-            let (a, b) = (out.len() - out.trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
-            let escaped = out[..out.len() - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
-            if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) && !escaped {
-                out.truncate(out.len() - a);
-                x.drain(..b);
+        // (outside in: bold and italic, a strike, an underline, which may take in the spaces between)
+        loop {
+            if lead.is_empty() && let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
+                let (a, b) = (out.len() - out.trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
+                let escaped = out[..out.len() - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
+                if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) && !escaped {
+                    out.truncate(out.len() - a);
+                    x.drain(..b);
+                    continue;
+                }
+            } else if x.starts_with("<u>") && out.ends_with("</u>") && !out.ends_with("\\</u>") {
+                out.truncate(out.len() - 4);
+                out.push_str(lead);
+                lead = "";
+                x.drain(..3);
+                continue;
             }
-        } else if lead.is_empty() && x.starts_with("<u>") && out.ends_with("</u>") && !out.ends_with("\\</u>") {
-            out.truncate(out.len() - 4);
-            x.drain(..3);
+            break;
         }
         out.push_str(lead);
         out.push_str(&x);
@@ -2233,6 +2241,17 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: an underlined address in italics read back as a link and an
+    /// underlined `?`, written apart the next time (`*<u>…</u><u>?</u>*`); and one followed by a
+    /// no-break space, the space outside the underline.
+    #[test]
+    fn underlines_stay_open_inside_emphasis() {
+        let doc = crate::docxml::parse("<title></title><p><em><u>http://a.b/c?</u></em> <u>http://a.b/c?d=1\u{a0}x</u> <u>a </u>b</p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "*<u>http://a.b/c?</u>* <u>http://a.b/c?d=1\u{a0}x</u> <u>a</u> b\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a paragraph starting with spaces, then words a block opens
