@@ -1628,9 +1628,10 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             // (closing the last run's markers: the spaces after them, then this run's, held for the next kind in)
             let close = |out: &mut String, n: usize| { let gap = format!("{}{lead}", &out[base..]); out.truncate(base - n); out.push_str(&gap); gap.len() };
             if let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
-                let (a, b) = (base - out[..base].trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
-                let escaped = out[..base - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
-                if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) && !escaped {
+                let (mut a, b) = (base - out[..base].trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
+                // (an escaped first one is the words', `*\**`)
+                if out[..base - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1 { a -= 1 }
+                if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) {
                     held = close(&mut out, a);
                     lead = "";
                     x.drain(..b);
@@ -2291,6 +2292,15 @@ mod tests {
     #[test]
     fn emphasis_stays_open_across_spaces_after_an_address() {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
+            assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
+        }
+    }
+
+    /// Found by the format fuzzer: emphasis ending in an escaped `*` was closed and opened again
+    /// before more of it (`*\***…*`), which reads otherwise.
+    #[test]
+    fn emphasis_ending_in_an_escaped_star_stays_open() {
+        for md in ["*\\*http://a.b/*\n", "**a\\*b** c\n", "~~a\\~http://a.b/~~\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
     }
