@@ -2346,6 +2346,16 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: a paragraph a space in, after a list and an empty line, read
+    /// back as the last item's (CommonMark: it has to be in as far as the item's words).
+    #[test]
+    fn a_paragraph_less_in_than_an_items_words_is_not_the_items() {
+        let doc = parse_file("- [ ] \n    -\n\n    [x](y.md)\n\n é\n", "t", None);
+        assert_eq!(crate::docxml::serialize(&doc), "<title>t</title>\n<checkbox done=\"false\">\n  <ul>\n    <li></li>\n  </ul>\n  <p><a href=\"y.md\">x</a></p>\n</checkbox>\n<p> é</p>\n");
+        let kids = |md: &str| parse_file(md, "t", None).blocks[0].children.len();
+        assert_eq!((kids("1. a\n\n  b\n"), kids("1. a\n\n   b\n"), kids("- a\n\n  b\n")), (0, 1, 1));
+    }
+
     /// Found by the format fuzzer: an Obsidian callout whose body was an empty paragraph and
     /// blocks Markdown has nothing for was written with that paragraph, `> &nbsp;`, read back as
     /// no body; one whose title started with a space had two after its type.

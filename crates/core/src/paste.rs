@@ -1109,9 +1109,9 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             while j < lines.len() {
                 let l = lines[j];
                 if l.trim().is_empty() {
-                    // Blank lines end the item unless indented content follows them (a code
-                    // block in it may hold several in a row).
-                    if lines[j..].iter().find(|n| !n.trim().is_empty()).is_some_and(|n| indent_of(n) > ind) {
+                    // Blank lines end the item unless content indented to its words follows them
+                    // (a code block in it may hold several in a row; CommonMark).
+                    if lines[j..].iter().find(|n| !n.trim().is_empty()).is_some_and(|n| indent_of(n) > ind && indent_of(n) >= col.min(ind + 4)) {
                         sub.push(l);
                         j += 1;
                         continue;
