@@ -2414,6 +2414,8 @@ mod tests {
     /// display equation that went on to a line ending in `$$` further down, taking all between.
     #[test]
     fn an_equation_in_a_line_of_words_opens_no_display_one() {
+        let doc = parse_file("$$y$$  &amp;  $$y$$\n", "t", None);
+        assert_eq!(crate::docxml::serialize(&doc).matches("<latex>y</latex>").count(), 2);
         let src = "$$y$$ 红\n\n* a\n\n> b $$y$$\n";
         let doc = parse_file(src, "t", None);
         assert_eq!(doc.blocks.len(), 3);

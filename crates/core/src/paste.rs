@@ -995,8 +995,8 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         return None;
     }
     let single = first.len() > 4 && first.ends_with("$$");
-    // (`$$y$$ words`: an equation in a line of words, no lines of one)
-    if !single && first[2..].contains("$$") { return None }
+    // (`$$y$$ words`, `$$a$$ b $$c$$`: equations in a line of words, no lines of one)
+    if first[2..first.len() - if single { 2 } else { 0 }].contains("$$") { return None }
     let (mut src, end) = if single {
         (first[2..first.len() - 2].to_string(), 1)
     } else {
