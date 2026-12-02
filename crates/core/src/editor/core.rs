@@ -852,6 +852,8 @@ impl Core {
                     Pos::new(p.block, o)
                 }
                 None if us.iter().any(|u| u.id == p.block) => Pos::new(p.block, 0),
+                // A picture or other atomic block a fold hides is still there (`reveal_caret` shows it).
+                None if core.block(p.block).is_some_and(|b| !b.kind.is_container() && !matches!(b.kind, BlockKind::Table(_))) => Pos::new(p.block, 0),
                 None => Pos::new(us.get(1).map(|u| u.id).unwrap_or(TITLE), 0),
             }
         };
@@ -3949,6 +3951,20 @@ mod tests {
             assert!(c.units().iter().any(|u| u.id == h && u.text), "{md:?}: caret on {:?} in\n{}", c.block(h).map(|b| &b.kind), xml(&c));
             assert_eq!(c.text_of(h).unwrap().text, if md.starts_with('>') { "二段" } else { "b" });
         }
+    }
+
+    /// Found by the fuzzer: ⌘⇧↓ on blocks ending in a picture, with a folded heading next, put
+    /// the heading above them; the fold hid the picture and the selection's end jumped to the
+    /// document's first place (here a table cell), across the table's edge.
+    #[test]
+    fn a_selection_end_on_a_picture_a_fold_hides_stays_on_it() {
+        let mut c = doc("<title>T</title><table><tr><td><p>c</p></td></tr></table><p>a</p><img src=\"x.png\"/><h1 folded=\"true\">H</h1><p>藏</p>");
+        let [a, img, h] = [1, 2, 3].map(|i| c.doc.blocks[i].id);
+        c.sel = Selection { anchor: Pos::new(a, 0), head: Pos::new(img, 0) };
+        c.move_block(h, a, false);
+        assert_eq!(c.sel, Selection { anchor: Pos::new(a, 0), head: Pos::new(img, 0) });
+        c.reveal_caret();
+        assert!(c.units().iter().any(|u| u.id == img), "{}", xml(&c));
     }
 
     /// #237: the unused-asset sweep reads the disk, so an editor has to say
