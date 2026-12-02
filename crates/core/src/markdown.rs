@@ -1499,9 +1499,11 @@ fn escape(s: &str) -> String {
 fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
     let mut out = String::with_capacity(r.len());
     for (i, c) in line[r.clone()].char_indices().map(|(i, c)| (r.start + i, c)) {
-        // (a `$` only where it would open an equation: money stays as typed)
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some()
-            || c == '$' && crate::paste::math_at(line[..i].chars().last(), &line[i..]).is_some() {
+        // (a `$` only where it would open an equation: money stays as typed; in these words alone
+        // too, the marks around them, written, being where an equation may end)
+        let math = || crate::paste::math_at(line[..i].chars().last(), &line[i..]).is_some()
+            || crate::paste::math_at(line[r.start..i].chars().last(), &line[i..r.end]).is_some();
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || c == '&' && crate::paste::char_ref(&line[i..]).is_some() || c == '$' && math() {
             out.push('\\');
         }
         out.push(c);
@@ -2401,6 +2403,8 @@ mod tests {
         let doc = crate::docxml::parse("<title></title><ol><li><em>$http://a.b/c?d=1&amp;e=2]1.$</em> $x$ costs $5 and $$y$$</li></ol>").unwrap();
         let md = write_file(&doc, "", None);
         assert_eq!(md, "1. *\\$http://a.b/c?d=1&e=2\\]1.$* \\$x$ costs $5 and \\$$y$$\n");
+        let doc = crate::docxml::parse("<title></title><ol><li><a href=\"mailto:a@b.c\"><b><del>$é$</del></b></a><code>é</code></li></ol>").unwrap();
+        assert_eq!(write_file(&doc, "", None), "1. [**~~\\$é$~~**](mailto:a@b.c)`é`\n");
         // (the address gets its link, as any in words)
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
         assert!(!crate::docxml::serialize(&parse_file(&md, "", None)).contains("<latex"));
