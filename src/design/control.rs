@@ -178,57 +178,141 @@ impl RenderOnce for Radio {
 /// A colour to pick (shadcn has none; ours: the 数据库's option colours and 填色, the board's
 /// colours): `fill` on a square at `rounded-sm` with a 1pt `border` hairline; picked, a 2pt `ring`.
 /// Borders, not a ring in the shadow: GPUI paints a shadow under the box too, and fills may be
-/// translucent. Its children sit on the colour (a ✓, a key, the checker of no colour).
+/// translucent. Its children sit on the colour (a ✓, a key, the checker of no colour). A button: in
+/// the tab order with its ring (`focus::control`), ↩ and space pick it; `focus` hands it a handle its
+/// owner keeps (a picker whose arrows move between colours) and says whether it is a tab stop.
 #[derive(IntoElement)]
-pub struct Swatch { base: Stateful<Div>, fill: Hsla, size: f32, picked: bool }
+pub struct Swatch { base: Stateful<Div>, fill: Hsla, size: f32, picked: bool, focus: Option<(FocusHandle, bool)> }
 element!(Swatch, parent);
 impl Swatch {
-    pub fn new(id: impl Into<ElementId>, fill: Hsla) -> Self { Swatch { base: div().id(id), fill, size: 22., picked: false } }
+    pub fn new(id: impl Into<ElementId>, fill: Hsla) -> Self { Swatch { base: div().id(id), fill, size: 22., picked: false, focus: None } }
     pub fn sized(mut self, s: f32) -> Self { self.size = s; self }
     pub fn selected(mut self, on: bool) -> Self { self.picked = on; self }
+    pub fn focus(mut self, handle: &FocusHandle, tab_stop: bool) -> Self { self.focus = Some((handle.clone(), tab_stop)); self }
 }
 impl RenderOnce for Swatch {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (fill, size, picked) = (self.fill, self.size, self.picked);
-        under(self.base, |d| d.flex_none().relative().size(px(size)).rounded(px(geo().menu_row_r)).bg(fill).cursor_pointer()
-            .when(picked, |d| d.border_2().border_color(color::ring())).when(!picked, |d| d.border_1().border_color(color::border())))
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (fill, size, picked, focus) = (self.fill, self.size, self.picked, self.focus);
+        let r = geo().menu_row_r;
+        under(self.base, |d| {
+            // the edge drawn over the fill, not as the box's border: the focus ring is placed from the
+            // box's padding edge, and a border under it would hide two thirds of it
+            let edge = div().absolute().inset_0().rounded(px(r))
+                .when(picked, |d| d.border_2().border_color(color::ring())).when(!picked, |d| d.border_1().border_color(color::border()));
+            let d = d.flex_none().relative().size(px(size)).rounded(px(r)).bg(fill).cursor_pointer().child(edge);
+            match focus {
+                Some((h, stop)) => super::focus::control_with(d, h.tab_stop(stop), r, false, false, window),
+                None => super::focus::control(d, r, false, false, window, cx),
+            }
+        })
     }
 }
 
 /// shadcn's `Slider`: a 6pt `muted` track, the part up to the value `primary`, a 16pt thumb
-/// (`background` on a `primary` hairline, shadow-sm) with a 4pt `ring/50` halo under the pointer.
-/// It only draws (`value` 0–1); the caller turns presses and drags on it into a value. `mixed`: no
-/// value to show (a selection that differs), so no range.
+/// (`background` on a `primary` hairline, shadow-sm) with a 4pt `ring/50` halo under the pointer
+/// and while the keyboard has it. It draws `value` (0–1); the caller turns presses and drags on it
+/// into a value. `mixed`: no value to show (a selection that differs), so no range. With
+/// `on_change` it is in the tab order and takes Radix's keys: ← ↓ and → ↑ a `step` down and up (⇧
+/// ten), PageDown / PageUp ten steps, Home and End the ends; `on_change` gets the new value.
 #[derive(IntoElement)]
-pub struct Slider { base: Stateful<Div>, value: f32, mixed: bool, disabled: bool }
+pub struct Slider { base: Stateful<Div>, value: f32, mixed: bool, disabled: bool, step: f32, on_change: Option<std::rc::Rc<dyn Fn(f32, &mut Window, &mut App)>> }
 element!(Slider);
 impl Slider {
-    pub fn new(id: impl Into<ElementId>, value: f32) -> Self { Slider { base: div().id(id), value: value.clamp(0., 1.), mixed: false, disabled: false } }
+    pub fn new(id: impl Into<ElementId>, value: f32) -> Self { Slider { base: div().id(id), value: value.clamp(0., 1.), mixed: false, disabled: false, step: 0.01, on_change: None } }
     pub fn mixed(mut self, on: bool) -> Self { self.mixed = on; self }
     pub fn disabled(mut self, on: bool) -> Self { self.disabled = on; self }
+    /// What one arrow key moves it by (of 0–1; Radix's `step` over its range).
+    pub fn step(mut self, s: f32) -> Self { self.step = s; self }
+    pub fn on_change(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self { self.on_change = Some(std::rc::Rc::new(f)); self }
+}
+
+/// The value a key moves a slider to from `v` in steps of `step` (Radix's `Slider` keys), if it is
+/// one of the slider's keys; snapped to the steps, kept in 0–1.
+pub(crate) fn slider_key(key: &str, shift: bool, v: f32, step: f32) -> Option<f32> {
+    let big = 10. * step;
+    let to = match key {
+        "home" => 0.,
+        "end" => 1.,
+        "pageup" => v + big,
+        "pagedown" => v - big,
+        "right" | "up" => v + if shift { big } else { step },
+        "left" | "down" => v - if shift { big } else { step },
+        _ => return None,
+    };
+    Some(((to / step).round() * step).clamp(0., 1.))
 }
 /// The thumb's size, for a caller turning a pointer's x into a value.
 pub const SLIDER_THUMB: f32 = 16.;
 impl RenderOnce for Slider {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (v, mixed, off) = (self.value, self.mixed, self.disabled);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (v, mixed, off, step, on_change) = (self.value, self.mixed, self.disabled, self.step, self.on_change);
         let t = SLIDER_THUMB;
+        // the keyboard's: the slider is one tab stop, its ring the thumb's halo (`focus-visible:ring-4`)
+        let mut base = self.base;
+        let keys = on_change.filter(|_| !off).and_then(|f| {
+            let id = base.interactivity().element_id.clone()?;
+            Some((super::focus::handle(&id, window, cx), f))
+        });
+        let lit = keys.as_ref().is_some_and(|(h, _)| super::focus::visible() && h.is_focused(window));
+        if let Some((h, f)) = keys {
+            base = base.track_focus(&h).key_context("Slider").on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_key_down(move |ev, window, cx| {
+                    let m = &ev.keystroke.modifiers;
+                    if m.platform || m.control || m.alt { return }
+                    let Some(nv) = slider_key(ev.keystroke.key.as_str(), m.shift, v, step) else { return };
+                    cx.stop_propagation();
+                    if (nv - v).abs() > f32::EPSILON || mixed { f(nv, window, cx); }
+                });
+        }
         let halo = BoxShadow { color: color::focus_ring(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(4.), inset: false };
         let mut thumb_sh = shadow::sm();
         let mut hover_sh = vec![halo];
         hover_sh.append(&mut thumb_sh.clone());
         let group = SharedString::from("design-slider");
-        under(self.base, |d| d.relative().w_full().h(px(t)).flex().items_center().group(group.clone()).when(off, |d| d.opacity(0.5)).when(!off, |d| d.cursor_pointer())
+        under(base, |d| d.relative().w_full().h(px(t)).flex().items_center().group(group.clone()).when(off, |d| d.opacity(0.5)).when(!off, |d| d.cursor_pointer())
             .child(div().w_full().h(px(6.)).rounded_full().bg(color::muted()).overflow_hidden()
                 .when(!mixed, |d| d.child(div().h_full().w(relative(v)).bg(color::primary()))))
             // the thumb's centre runs from half a thumb in to half a thumb short of the end
             .child(div().absolute().top_0().left(relative(v)).ml(px(-t * v)).size(px(t)).rounded_full().border_1().border_color(color::primary()).bg(color::background())
-                .shadow(std::mem::take(&mut thumb_sh)).when(!off, |d| d.group_hover(group, move |s| s.shadow(hover_sh.clone())))))
+                .shadow(if lit { hover_sh.clone() } else { std::mem::take(&mut thumb_sh) }).when(!off, |d| d.group_hover(group, move |s| s.shadow(hover_sh.clone())))))
+    }
+}
+
+/// shadcn's `Progress`: a full-width 8pt `primary/20` track, rounded, filled `primary` up to `value`
+/// (0–1).
+#[derive(IntoElement)]
+pub struct Progress { base: Div, value: f32 }
+impl Styled for Progress { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
+impl Progress {
+    pub fn new(value: f32) -> Self { Progress { base: div(), value: value.clamp(0., 1.) } }
+}
+impl RenderOnce for Progress {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut d = self.base;
+        let caller = std::mem::take(d.style());
+        let mut d = d.w_full().h(px(8.)).rounded_full().overflow_hidden().bg(super::alpha(color::primary(), 0.2))
+            .child(div().h_full().w(relative(self.value)).bg(color::primary()));
+        d.style().refine(&caller);
+        d
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn slider_keys_step_as_radix() {
+        let k = |key: &str, shift: bool, v: f32| super::slider_key(key, shift, v, 0.1).map(|x| (x * 100.).round() as i32);
+        assert_eq!(k("right", false, 0.5), Some(60));
+        assert_eq!(k("up", false, 0.5), Some(60));
+        assert_eq!(k("left", false, 0.5), Some(40));
+        assert_eq!(k("right", true, 0.2), Some(100), "⇧ ten steps, kept in range");
+        assert_eq!(k("pagedown", false, 0.5), Some(0));
+        assert_eq!(k("home", false, 0.7), Some(0));
+        assert_eq!(k("end", false, 0.2), Some(100));
+        assert_eq!(k("right", false, 0.43), Some(50), "snapped to the steps");
+        assert_eq!(k("enter", false, 0.5), None);
+    }
+
     #[test]
     fn switch_thumb_sits_level() {
         for s in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
