@@ -243,7 +243,15 @@ impl Writer<'_> {
         let mut prev_list = false;
         let mut prev: Option<&BlockKind> = None;
         let mut seq = 0u32;
-        for b in bs.iter() {
+        // A grid is what its columns hold, one after another, as it reads back: with the blocks around it.
+        fn flat<'a>(bs: &'a [Block], out: &mut Vec<&'a Block>) {
+            for b in bs {
+                if b.kind == BlockKind::Grid { b.children.iter().for_each(|c| flat(&c.children, out)) } else { out.push(b) }
+            }
+        }
+        let mut blocks = vec![];
+        flat(bs, &mut blocks);
+        for b in blocks {
             let list = b.kind.is_list();
             // Different kinds of list are separate lists.
             // An item numbered on its own starts a new list (read back, a tight one would continue the last).
@@ -2252,6 +2260,16 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a grid was written apart from the blocks around it, list items
+    /// in it and next to it as separate lists, which read back (the grid gone) as one.
+    #[test]
+    fn a_grid_is_written_with_the_blocks_around_it() {
+        let doc = crate::docxml::parse("<title></title><checkbox done=\"false\">a</checkbox><grid><column width-ratio=\"0.5\"><checkbox done=\"true\">b</checkbox></column><column width-ratio=\"0.5\"><ol><li>c</li></ol></column></grid><ol><li>d</li></ol>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "- [ ] a\n- [x] b\n\n1. c\n2. d\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a table's caption was written as it is, `_=` or `*a*` read back
