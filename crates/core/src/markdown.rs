@@ -1107,7 +1107,10 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let mut pieces = w.pieces(&doc.blocks);
     // Empty lines at the very end show nothing (the editor adds one for a click below the text),
     // nor does an empty one with only empty ones indented under it.
-    while pieces.last().is_some_and(|p| p.text.lines().all(|l| l.trim() == BLANK)) { pieces.pop(); }
+    // Those the file being saved ends with are its own, though (`&nbsp;` written last).
+    let blank = |p: &Piece| p.text.lines().all(|l| l.trim() == BLANK);
+    let own = opts.original.map_or(0, |o| parse_file(o, "", None).blocks.iter().rev().take_while(|b| b.kind == BlockKind::Text && b.text.is_empty() && b.children.is_empty()).count());
+    while pieces.iter().rev().take_while(|p| blank(p)).count() > own { pieces.pop(); }
     let canonical = joined(&pieces);
     // Kept lines must still read back as the document; if a kept spacing
     // changes what a neighbour means, try again more strictly, then give up
@@ -2380,6 +2383,20 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: a file ending in an empty paragraph (`\t&nbsp;`) lost it on
+    /// saving untouched, as though it were the empty line the editor keeps at the end.
+    #[test]
+    fn a_files_own_last_empty_paragraph_stays() {
+        let src = "a\n\n\t&nbsp;\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(write_file_with(&doc, "", &Options { original: Some(src), ..Default::default() }).text, src);
+        // (one the editor added is none of the file's)
+        let mut more = doc.clone();
+        more.blocks.push(Block::new(BlockKind::Text, RichText::default()));
+        assert_eq!(write_file_with(&more, "", &Options { original: Some(src), ..Default::default() }).text, src);
+        assert_eq!(write_file(&more, "", None), "a\n");
     }
 
     /// Found by the format fuzzer: a table cell's paragraphs were written each on its own, then
