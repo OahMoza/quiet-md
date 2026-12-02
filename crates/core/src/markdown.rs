@@ -1593,6 +1593,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
         if body.is_empty() {
             out.push_str(&s);
+            // (emphasised spaces alone: between two runs of it, which take them in)
+            if m.bold || m.italic || m.strike || m.underline { held_next = held + s.len() }
             continue;
         }
         // A bare address reads back as this link (in bold or the like too): written so again.
@@ -2319,6 +2321,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: emphasised spaces alone between two runs of the same emphasis
+    /// (code, then an address) were written outside it, the emphasis closed and opened again.
+    #[test]
+    fn emphasised_spaces_alone_stay_inside() {
+        let doc = crate::docxml::parse("<title></title><p><em><code>&lt;</code>  http://a.b/</em> <b>a</b><span text-color=\"red\"><b> </b></span><b>b</b> <b>c</b> <i>d</i></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "*`<`  http://a.b/* **a b** **c** *d*\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a heading's words ending in `#`s after a space, or only `#`s,
