@@ -23,12 +23,12 @@
 | C. 数据、互通、导出、历史、库、搜索、链接 | 27 | 12 | 23 | 12 |
 | 合计 | 173 | 41 | 100 | 35 |
 
-D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计系统，剩下几处手写；键盘焦点基本没接；整块界面（库、搜索、命令面板、导出、链接、统计、欢迎屏、偏好子菜单、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和视图模式）随对应功能一起做。
+D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计系统，剩下几处手写；键盘焦点基本没接；整块界面（库、搜索、命令面板、导出、链接、统计、欢迎屏、偏好子菜单、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和查看模式）随对应功能一起做。
 
 结论：core 的算法移植基本齐全（选择、变换、绑定、肘形箭头、吸附、历史、文字排版、裁剪、画框、流程图），缺口集中在三类：
 
 1. **界面没接上 core 已有的东西**：多边形切换、自由画笔压感、元素链接、箭头端点文字、`zoomToFitSelectionInViewport`、复制选中的线条点、列表编号续接等。
-2. **整块功能没做**：网格不画、提示、链接、W 包裹、Tab 类型转换、激光笔、油漆桶、吸管、网页嵌入、自动形状、禅模式 / 视图模式、偏好设置、统计面板、导出对话框、画布搜索、命令面板、库、表格粘贴成图表、滚动条和「回到内容」。
+2. **整块功能没做**：网格不画、提示、链接、W 包裹、Tab 类型转换、激光笔、油漆桶、吸管、网页嵌入、自动形状、禅模式 / 查看模式、偏好设置、统计面板、导出对话框、画布搜索、命令面板、库、表格粘贴成图表、滚动条和「回到内容」。
 3. **互通有损**：我们插入的图片只存 `.assets` 路径，复制到 excalidraw.com 或导出 `.excalidraw` 后图片是空的；嵌入画板不存画布背景和网格；`lockedMultiSelections` 不读写；SVG 图片不显示。
 
 ## 三、不做（依赖网络服务）
@@ -592,7 +592,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 
 - **外观大体已迁到设计系统。** 09ce3edb 之后，工具栏、角落按钮、属性面板、颜色 / 字体 / 端点选择器、主菜单、右键菜单、帮助和清除确认都已经由 `design::Toolbar / Toggle / Button / ButtonGroup / Popover / MenuItem / Dialog / Card / Kbd / Field / Swatch / Slider` 拼成。`chrome/style.rs` 只剩画布自己的标记（`primary()` / `selection()` 两个上游紫色、`UI_FONT`、`PADDING`），chrome 里已经没有 `hex(...)`、island 和自定义阴影。仍是手写或上游外观的只剩几处：帧名输入框（上游紫边、圆角 4）、字体搜索行（手拼的 CommandInput）、透明色的棋盘格、两处 17px 宽的分隔线容器、帮助页的行、font_hint 的进度条。
 - **键盘焦点基本没接。** chrome 里没有一处用 `Popover::keyboard`、`DialogFocus` / `Dialog::keys`，也没有用 `focus::trap`。`Toggle` 和 `Swatch` 本身不进 Tab 顺序（design 里只有 `Button` 调了 `focus::control`），所以工具栏、属性面板里的选项、色块用键盘都够不到。Esc 现在靠 `board/keys.rs::escape` 清 `Pop`，不是焦点机制。
-- **功能面缺口集中在整块界面上**：库、搜索、命令面板、导出对话框、链接、统计、欢迎屏、偏好子菜单、激光笔、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和视图模式，以及大部分 toast。
+- **功能面缺口集中在整块界面上**：库、搜索、命令面板、导出对话框、链接、统计、欢迎屏、偏好子菜单、激光笔、提示行、解锁 / 类型转换弹层、拖放遮罩、禅模式和查看模式，以及大部分 toast。
 - **Nucleo 用量**：ICONS.md / THIRD_PARTY.md 记的是 **87 / 100**，我按 ICONS.md 两张表重新数了一遍，也是 87 个不同的图标（`assets/icons` 73 个 + `assets/editor-icons` 独有的 14 个），**还剩 13 个名额**。09ce3edb 的提交说明写的是「89 of 100」，和文档对不上，以文档和重数结果为准。`assets/icons/excalidraw/` 里的 96 个上游图标不占 Nucleo 名额。
 - **文档已经过时**：whiteboard-excalidraw.md 第 8、128、143 行还写着「toolbars, panels, menus use upstream CSS values」「values in chrome/style.rs」，要改。`board/mod.rs` 的 `FIT_OFFSETS` 还按上游工具栏高度 44 算（注释写「ours at 8 + 44」），实际是 `TOOLBAR_H` = 40、`TOP_PADDING` = 0。
 
@@ -614,8 +614,8 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | 颜色选择器 | `ColorPicker/*`（`TopPicks`、`Picker`、`PickerColorList`、`ShadeList`、`CustomColorList`、`ColorInput`、`HotkeyLabel`、`keyboardNavHandlers.ts`） | `chrome/color_picker.rs`、`chrome/colors.rs` | 部分 | 部分 | 缺 | 已有：5 个常用色、触发器、5×3 调色板、明暗、常用自定义色、十六进制输入、快捷键（q…b、⇧1–5、1–5）。用到的组件是 `Swatch`、`Field::sized(Sm).invalid()`、`Popover::padded()`。**缺**：吸管（`EyeDropper.tsx`，快捷键 i，上游用浏览器 API；我们可以做「在画布上取色」：读渲染结果的像素）、常用色拖放（`TopPicksDnD`）、方向键和 Tab 导航（`colorPickerKeyNavHandler`）、十六进制无效时的错误文字（现在只变红边）。**手写残留**：透明色的棋盘格（8pt 格子，用 `alpha(foreground, .08)` 画），可以做成 `Swatch::none()` 放进 design（editor-icons 里已有 `swatch-none.svg`）；快捷键角标的黑白透明字画在颜色上，属于合理例外。色块尺寸 20 / 28 是写死的（Swatch 默认 22）。**焦点**：Swatch 不可聚焦；十六进制输入框能 Tab 到；弹层打开时焦点不进来 |
 | 字体选择器 | `FontPicker/*`（`FontPickerList`、`FontPickerTrigger`、`keyboardNavHandlers.ts`、`fontTopPicksDnD.ts`），`QuickSearch.tsx`、`ScrollableList.tsx` | `chrome/properties.rs` 的 `font_picker`、`font_list_key` | 部分 | 部分 | 部分 | 已有：3 个常用字体、触发器、搜索、「画布中的」和「可用字体」两组、悬停预览、↑ ↓ ↩ Esc、旧字体标 `Badge::destructive`。**缺**：常用字体拖放。**手写**：搜索行是照 shadcn CommandInput 手拼的（`h 36 / px 12 / border_b`），「未找到字体」的空状态也是手写的。应该在 design 里加 `Command`（`CommandInput` / `CommandList` / `CommandGroup` / `CommandItem` / `CommandEmpty`），把这里改成用它；命令面板和搜索侧栏也会用到。列表没有用 `Popover::fit`，字体多了会溢出（目前 7 个，没问题）。**焦点**：搜索框自动聚焦，方向键在列表里走，关上后 `refocus` 回到画板。这属于 FOCUS.md 说的「边打字边选」的菜单，不该用 `Popover::keyboard`；但触发器是 Toggle，Tab 不到 |
 | 端点图标选择器 | `IconPicker.tsx` | `chrome/properties.rs` 的 `arrowhead_picker` | 部分 | 已用设计组件 | 缺 | 4 列 ghost `Toggle` 网格，「更多选项」用 ghost `Button` 加 `icon_end`，基数一组用 `MenuLabel`（放在非菜单的 Popover 里不太合适，改用 `legend()` 或者 `Label`）。**缺**：上游选项上的字母键（q w e r / a s d f z）只画了角标，按了不生效（文件头写着「no letter keys」），也没有方向键导航。「更多选项」的展开状态存在 thread_local `MORE` 里。上游这里用的是 Collapsible；design 里没有 Collapsible，用 ghost Button 凑合也可以 |
-| 主菜单 | `main-menu/MainMenu.tsx`、`DefaultItems.tsx`、`dropdownMenu/*`（`DropdownMenuSub`），excalidraw-app 的 `AppMainMenu.tsx` | `chrome/menu.rs` | 部分 | 已用设计组件 | 部分 | 触发器是 `Button::ghost(..).has_popup().selected(open)`，在 Tab 顺序里；菜单是 `Popover::menu` + `MenuItem` + `MenuLabel` + 内嵌的画布背景选择器。现在只有 帮助、重置画布、画布背景。**缺**：打开（LoadScene，带覆盖确认）、保存到文件 / 另存为（`.excalidraw`）、导出图片（打开 ImageExportDialog）、命令面板、搜索、**偏好设置子菜单**（excalidraw-app 有：工具锁、对象吸附、网格、禅模式、视图模式、小地图、元素属性、箭头绑定、中点吸附、显示提示、框选模式、输入设备）。偏好子菜单用 `MenuItem::submenu(true).opens(..)`、`Popover::submenu().keyboard(..)` 和 `MenuItem::switch(on)`，图标用现成的 `settings-gear`（Nucleo Gear3，不新增）。主题切换和社交链接不做（主题跟着应用走）。**焦点**：菜单没加 `.keyboard(..)`，用键盘打开后焦点不进菜单，方向键也不能用 |
-| 右键菜单 | `ContextMenu.tsx`，`App.getContextMenuItems` | `chrome/context_menu.rs` | 部分 | 已用设计组件 | 缺 | 外观：`Popover::menu` + `MenuItem`（快捷键、删除标红、开关项打勾），分隔线会折叠，顺序和上游一致。**缺的项**：「添加到库」、「链接…」（`actionLink`）、「复制元素链接」、画布菜单里的 禅模式 / 视图模式 / 小地图 / 统计。`snap_to_window_with_margin(px(8.))` 改用 `design::menu::EDGE`。**焦点**：加 `.keyboard(\|_, cx\| …close_context_menu)`。注意：这个菜单是鼠标打开的，画板又不是 `Editor` / `TextField` 上下文，所以打开时菜单会拿走焦点，关上后要确认 `focus::restore` 能把焦点还给画板的 `FocusHandle`，否则 V / R 这些快捷键会失灵 |
+| 主菜单 | `main-menu/MainMenu.tsx`、`DefaultItems.tsx`、`dropdownMenu/*`（`DropdownMenuSub`），excalidraw-app 的 `AppMainMenu.tsx` | `chrome/menu.rs` | 部分 | 已用设计组件 | 部分 | 触发器是 `Button::ghost(..).has_popup().selected(open)`，在 Tab 顺序里；菜单是 `Popover::menu` + `MenuItem` + `MenuLabel` + 内嵌的画布背景选择器。现在只有 帮助、重置画布、画布背景。**缺**：打开（LoadScene，带覆盖确认）、保存到文件 / 另存为（`.excalidraw`）、导出图片（打开 ImageExportDialog）、命令面板、搜索、**偏好设置子菜单**（excalidraw-app 有：工具锁、对象吸附、网格、禅模式、查看模式、小地图、元素属性、箭头绑定、中点吸附、显示提示、框选模式、输入设备）。偏好子菜单用 `MenuItem::submenu(true).opens(..)`、`Popover::submenu().keyboard(..)` 和 `MenuItem::switch(on)`，图标用现成的 `settings-gear`（Nucleo Gear3，不新增）。主题切换和社交链接不做（主题跟着应用走）。**焦点**：菜单没加 `.keyboard(..)`，用键盘打开后焦点不进菜单，方向键也不能用 |
+| 右键菜单 | `ContextMenu.tsx`，`App.getContextMenuItems` | `chrome/context_menu.rs` | 部分 | 已用设计组件 | 缺 | 外观：`Popover::menu` + `MenuItem`（快捷键、删除标红、开关项打勾），分隔线会折叠，顺序和上游一致。**缺的项**：「添加到库」、「链接…」（`actionLink`）、「复制元素链接」、画布菜单里的 禅模式 / 查看模式 / 小地图 / 统计。`snap_to_window_with_margin(px(8.))` 改用 `design::menu::EDGE`。**焦点**：加 `.keyboard(\|_, cx\| …close_context_menu)`。注意：这个菜单是鼠标打开的，画板又不是 `Editor` / `TextField` 上下文，所以打开时菜单会拿走焦点，关上后要确认 `focus::restore` 能把焦点还给画板的 `FocusHandle`，否则 V / R 这些快捷键会失灵 |
 | 帮助对话框 | `HelpDialog.tsx`、`Dialog.tsx`、`Modal.tsx` | `chrome/help.rs` 的 `render` | 已有 | 部分 | 缺 | 用 `Dialog::new().closable()`、`scrim()`、`Card`、`Separator`、`Kbd`、`scroll::bar`；分三组，宽窗口两栏。上游头部的文档 / 博客 / GitHub / YouTube 链接是有意省掉的。**手写**：每一行是手排的（`min_h 36`、`px 12`、`py 6`），可以用 `design::Item::new(label).child(keys)`；`modal()` 自己写了一套 scrim、deferred 和阻止冒泡，最好收进 design（比如 `Dialog::modal()` 或者 `scrim().dialog(..)`）。宽度 960 是写死的。**焦点**：没用 `DialogFocus`，也没调 `.keys(..)`：打开后焦点还在画板上，Tab 会跑出对话框，Esc 是靠画板的 escape 关掉的。应该在 BoardView（或 ChromeView）里放一个 `DialogFocus`，每帧 `sync(help_open \|\| clear_open)`，再接 `.keys(&focus, esc, None)`（写法参照 `docinfo.rs:135`、`app.rs:2354`） |
 | 确认对话框：清除画布 | `ConfirmDialog.tsx`、`ActiveConfirmDialog.tsx`，`actionClearCanvas` | `chrome/help.rs` 的 `clear_canvas` | 已有 | 已用设计组件 | 缺 | `Dialog::alert` + outline 的「取消」+ destructive 的「确定」；点外面不关（ad71d0c8）。**焦点**：缺 `.keys(..)` 和焦点圈定。按 ad71d0c8 的约定（Radix AlertDialog：危险操作的确认框里焦点在「取消」上，↩ 等于取消），「取消」要 `.autofocus()`，Esc 等于取消 |
 | 确认对话框：覆盖场景 | `OverwriteConfirm/*` | 无 | 缺 | 无 | 缺 | 等「打开 .excalidraw」做出来才需要。用 `Dialog::alert`：outline「取消」+ destructive「替换」；上游另有「先导出」「保存到磁盘」两个次要操作，用 outline Button |
@@ -629,7 +629,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | 缩放控件 | `footer/Footer.tsx`、`Actions.tsx` 的 `ZoomActions` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | `Toolbar` + ghost Button（sm）：减号、百分比（56 宽，点了重置）、加号，提示在上方。Button 自带 `focus::control`，能 Tab 到。上游的小地图开关不做（小地图也没有） |
 | 撤销 / 重做控件 | `Actions.tsx` 的 `UndoRedoActions` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | 不能用时 `disabled`，禁用的按钮会退出 Tab 顺序（照 design 的规则） |
 | 帮助按钮 | `HelpButton.tsx` | `chrome/controls.rs` | 已有 | 已用设计组件 | 已接 | `has_popup().selected(open)`。对话框接上焦点后，关闭时焦点要回到这个按钮（`Scope` 会还给来处） |
-| 禅模式 / 视图模式退出按钮 | `Actions.tsx` 的 `ExitZenModeButton`、`Footer.tsx`，视图模式 | 无 | 缺 | 无 | 缺 | 两种模式本身都没有（文件头写着 Omit … zen/view mode）。做的话，退出按钮用 `Button::outline` 带文字，放在底部中间 |
+| 禅模式 / 查看模式退出按钮 | `Actions.tsx` 的 `ExitZenModeButton`、`Footer.tsx`，查看模式 | 无 | 缺 | 无 | 缺 | 两种模式本身都没有（文件头写着 Omit … zen/view mode）。做的话，退出按钮用 `Button::outline` 带文字，放在底部中间 |
 | Toast | `Toast.tsx`（`appState.toast`） | 借用 Workspace 的 `design::Toast`，经 `BoardEvent::Toast`（`editor/board.rs:99`） | 部分 | 已用设计组件 | 已接 | 通道已经是 design 的 Sonner 式 toast，Esc 和焦点 design 都处理好了。但目前只有一条消息（「中文手写字体还没下载好…」）。上游的提示还有：已复制样式、已复制为 PNG / SVG、已添加到库、粘贴或文件出错（`errorMessage` 和 `ErrorDialog`）、导出完成等，要逐个补上 `cx.emit(BoardEvent::Toast(..))`。错误类建议加 `ToastTone::Error`（现在 `BoardEvent::Toast` 只能发 Info） |
 | 欢迎屏 | `welcome-screen/*`（`WelcomeScreen.Center`、`Hints`） | 无 | 缺 | 无 | 缺 | 画布为空时显示：中间是 logo 和几个入口（打开、帮助、协作），周围是手绘箭头指向菜单、工具栏和帮助的提示。用我们的风格做：中间一列 `muted-foreground` 文字加 `Kbd`，入口用 ghost `Button` 带文字，不用手绘箭头和 logo。协作入口不做。焦点：入口是 Button，自动在 Tab 顺序里 |
 | 统计面板 | `Stats/*`（`DragInput`、`Collapsible`、`Dimension`、`Angle`、`FontSize`、`Position`、`CanvasGrid`） | 无 | 缺 | 无 | 缺 | 快捷键 ⌥/，右键菜单里有「统计」项，显示在右上角。内容：场景元素数、画布尺寸；选中时显示 X / Y / 宽 / 高 / 角度 / 字号，可以拖动改数值或直接输入。design 里缺**数字输入**（拖动改值的 DragInput / NumberField）和 **Collapsible**。外框用 `Popover::padded()` 或者 `Card`；数字框可以先用 `Field::sized(Sm)` 加一个拖动区域拼。图标可以不用 |
@@ -690,7 +690,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 ### 4. 图标（Nucleo）
 
 - 现状：**已用 87 / 100**（ICONS.md 第 21、143 行，THIRD_PARTY.md 第 824 行；我按两张表重数过，一致），**剩 13 个**。09ce3edb 说明里的「89」是错的。增删图标时要同时改 THIRD_PARTY.md 的数量和清单（见 CLAUDE.md）。
-- 可以直接复用、不新增的：`settings-gear`（偏好设置）、`export`（导出图片）、`lock` / `lock-open`（解锁弹层）、`search`（搜索）、`eye`（视图模式）、`expand`（禅模式）、`view-grid`（网格）、`keyboard`（快捷键）、`copy`、`bin`、`x`、`info`、`circle-question`、editor-icons 里的 `link`（Nucleo Link）、`image`、`type`。
+- 可以直接复用、不新增的：`settings-gear`（偏好设置）、`export`（导出图片）、`lock` / `lock-open`（解锁弹层）、`search`（搜索）、`eye`（查看模式）、`expand`（禅模式）、`view-grid`（网格）、`keyboard`（快捷键）、`copy`、`bin`、`x`、`info`、`circle-question`、editor-icons 里的 `link`（Nucleo Link）、`image`、`type`。
 - 预计要新增的（候选名，**本机没有 nucleo-ui-outline-18 包，没有逐个核实**，实施时到 1.5.0 包里确认）：Book / BookOpen（库）、LinkSlash（移除链接）、Eyedropper（吸管）、Magnet（对象吸附，偏好菜单项要不要图标可以再定）、Command（命令面板，可选）、Download（保存到磁盘）、FolderOpen 类（打开）。如果 `folder-open.svg` 是项目自己画的，可以复用（THIRD_PARTY 第 826 行写的是项目绘制）。激光笔、嵌入、ArrowsRepeat 类（转换类型）在 Nucleo 里找不到合适的，就用 `assets/icons/excalidraw/` 里上游的图标（不占名额）。估计新增 5–7 个，名额够用。
 
 
@@ -708,7 +708,7 @@ D 表（外围界面）另计：外观大部分已经在 09ce3edb 换成设计�
 | P6 链接 | 元素链接图标、悬停弹层、点击打开、⌘K 编辑、链接到元素、复制元素链接（换成应用内链接） | `hyperlink/*`、`actionLink.tsx`、`elementLink.ts`、`actionElementLink.ts`、`ElementLinkDialog.tsx` | 未开始 |
 | P7 W 包裹和类型转换 | W 包进 / 拆出容器（core + fuzz）；Tab 类型转换弹层（形状族、线条族含转肘形） | `App.wrap.ts`、`actionToggleWrap.ts`、`ConvertElementTypePopup.tsx`、`actionToggleShapeSwitch.tsx` | 未开始 |
 | P8 新工具 | 激光笔（K）；油漆桶；吸管（I / ⌥ / ⇧S / ⇧G）；网页嵌入（工具、链接校验、占位卡片）；自动形状（⇧X，`convertToShape`）；真实笔压 | `laserTrails.ts`、`animatedTrail.ts`、`App.bucketFill.ts`、`EyeDropper.tsx`、`embeddable.ts`、`convertToShape.ts`、`App.drawshape.ts` | 未开始 |
-| P9 模式和面板 | 禅模式（⌥Z）、视图模式（⌥R）；主菜单「偏好设置」子菜单（工具锁、吸附、网格、箭头绑定、中点吸附、显示提示、框选模式）；统计面板（⌥/，可编辑位置、尺寸、角度、字号、网格步长） | `actionToggleZenMode.tsx`、`actionToggleViewMode.tsx`、`main-menu/DefaultItems.tsx`、`Stats/*` | 未开始 |
+| P9 模式和面板 | 禅模式（⌥Z）、查看模式（⌥R）；主菜单「偏好设置」子菜单（工具锁、吸附、网格、箭头绑定、中点吸附、显示提示、框选模式）；统计面板（⌥/，可编辑位置、尺寸、角度、字号、网格步长） | `actionToggleZenMode.tsx`、`actionToggleViewMode.tsx`、`main-menu/DefaultItems.tsx`、`Stats/*` | 未开始 |
 | P10 搜索、命令面板、库 | 画布搜索（⌘F，高亮和上下跳转）；命令面板（⌘/ 和 ⌘⇧P）；本地库（侧栏、添加到库、拖到画布、`.excalidrawlib` 导入导出） | `SearchMenu.tsx`、`CommandPalette/*`、`data/library.ts`、`LibraryMenu*.tsx`、`actionAddToLibrary.ts` | 未开始 |
 | P11 外围界面焦点和收尾 | 工具栏和属性面板的键盘焦点（Toggle、Swatch、Slider）；菜单 `Popover::keyboard`；帮助、清除确认等对话框接 Dialog 焦点圈定；颜色选择器方向键和 Tab、十六进制提示、常用色拖放；画框名输入框、字体搜索行等剩下的手写部分换设计组件；toast 补齐 | `ColorPicker/*`、`TopPicksDnD/*` | 未开始 |
 | P12 粘贴成图表和 Mermaid | 表格（TSV）粘贴成图表；Mermaid 流程图粘贴成元素 | `charts/*`、`PasteChartDialog.tsx`、`mermaid.ts` | 未开始 |

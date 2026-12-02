@@ -6,7 +6,7 @@ library, read back from `board-state` log lines and screenshots:
 - A new shape starts at the snapped point: on the grid, and with 吸附至对象 (⌥S) on an edge
   of another shape (the snap lines show while hovering with the tool).
 - Scroll bars (off by default, as on excalidraw.com; the run sets `FDL_BOARD_SCROLL_BARS=1`), a dragged scroll bar moving the view, and 滚动回到内容 when nothing is in view.
-- 显示提示 off by default (no hint line, no cursor hint); ticked in the main menu, the arrow
+- 显示提示 off by default (no hint line, no cursor hint); ticked in the main menu's Preferences, the arrow
   tool's hint line and, with A again, the arrow type by the cursor, gone after 0.8 s.
 - A click on a locked shape floats 解除锁定 over it; clicked, the shape is unlocked and selected.
 
@@ -88,10 +88,14 @@ shot hints-off
 key v
 click 28 20
 wait 300
-row Show hints
+hoverrow Preferences
+wait 700
+row Toolbar hints
 wait 300
 shot menu-hints
 board-state hints-on
+click 1000 650
+wait 300
 key a
 move 610 500
 wait 200
