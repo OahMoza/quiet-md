@@ -279,7 +279,15 @@ impl Writer<'_> {
     }
 
     fn block(&mut self, b: &Block, seq: u32) -> String {
-        let text = inline(&b.text, &mut |k| self.object_link(k));
+        // In a file, an equation of several lines among words is written on one: `$$` lines of
+        // its own there would split the paragraph (each of a file's lines is one), and the
+        // equation read back as words.
+        let mut one_line = b.text.clone();
+        if self.opts.file && b.text.text.chars().count() > 1 {
+            let eqs: Vec<_> = b.text.spans().filter_map(|(r, m)| m.inline.as_ref().and_then(Inline::equation).filter(|s| s.contains('\n')).map(|s| (r, s.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")))).collect();
+            for (r, src) in eqs { one_line.update_marks(r, |m| m.inline = Some(crate::docxml::to_inline(InlineKind::Equation(src.clone())))) }
+        }
+        let text = inline(&one_line, &mut |k| self.object_link(k));
         let text = if !self.opts.file { text } else if b.kind == BlockKind::Text && b.text.is_empty() { BLANK.into() } else if text == BLANK { format!("\\{BLANK}") } else { hold_end(text) };
         let nested = |w: &mut Self, head: String| -> String {
             // (children written as nothing, a 电子表格 alone, add no line)
@@ -2383,6 +2391,19 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "> [!warning]- ['](https://a.com/)\n");
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+    }
+
+    /// Found by the format fuzzer: words typed after a display equation (an equation of several
+    /// lines) were written after its closing `$$`, which then closed nothing: the equation read
+    /// back as words.
+    #[test]
+    fn an_equation_of_several_lines_among_words_is_written_on_one() {
+        let src = "a\n\n$$\n\\frac{a}{b}\n+ c\n$$\n";
+        let mut doc = parse_file(src, "t", None);
+        doc.blocks[1].text.push(" 改", Marks::default());
+        let out = write_file_with(&doc, "", &Options { original: Some(src), ..Default::default() }).text;
+        assert_eq!(out, "a\n\n$\\frac{a}{b} + c$ 改\n");
+        assert_eq!(write_file(&parse_file(&out, "t", None), "", None), out);
     }
 
     /// Found by the format fuzzer: a file ending in an empty paragraph (`\t&nbsp;`) lost it on
