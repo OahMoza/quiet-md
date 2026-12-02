@@ -21,8 +21,8 @@
 //! right-click menu only), and, while searching, the named library items
 //! (`libraryCommands`, inserted at the view's center).
 //!
-//! Differs: no export dialog, save / open, text to diagram,
-//! Mermaid, minimap, nor tools we don't have (P8's will join their group);
+//! Differs: no export dialog, save / open, text to diagram (AI),
+//! minimap, nor tools we don't have;
 //! no icons on the rows; in view mode only what view mode runs is listed
 //! (upstream lists what isn't marked `viewMode: false`).
 
@@ -48,7 +48,7 @@ fn cat_title(c: Cat) -> &'static str {
 
 /// What a command does (`perform`).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Do { Act(BoardAction), Tool(Tool), Pop(Pop), Search, ShapeSwitch, Font(bool), LibraryItem(String) }
+pub(crate) enum Do { Act(BoardAction), Tool(Tool), Pop(Pop), Search, ShapeSwitch, Font(bool), LibraryItem(String), Mermaid }
 
 #[derive(Clone)]
 pub(crate) struct Cmd { pub(crate) label: SharedString, hay: String, cat: Cat, shortcut: Option<String>, run: Do, available: bool }
@@ -171,6 +171,8 @@ fn commands(me: &BoardView) -> Vec<Cmd> {
         add(Cat::Tools, (zh, en), k, &["toolbar"], Do::Tool(t), true);
     }
     add(Cat::Tools, ("绘制后保持所选的工具栏状态", "Keep selected tool active after drawing"), Some("Q"), &[], act(B::ToggleToolLock), true);
+    // (after text to diagram upstream, which needs AI)
+    add(Cat::Tools, ("Mermaid 至 Excalidraw...", "Mermaid to Excalidraw..."), None, &[], Do::Mermaid, true);
     // view mode: what it runs
     if a.view_mode_enabled { v.retain(|c| matches!(&c.run, Do::Act(b) if b.in_view_mode()) || c.run == Do::Search); }
     v
@@ -298,6 +300,7 @@ fn execute(me: &mut BoardView, i: usize, window: &mut Window, cx: &mut Context<B
         Do::ShapeSwitch => { if me.convert.is_none() { super::convert::tab(me, false, window, cx); } }
         Do::Font(bigger) => crate::board::run::font_step(me, bigger, window, cx),
         Do::LibraryItem(id) => crate::board::library::insert(me, &[id], None, window, cx),
+        Do::Mermaid => super::mermaid::open(me, window, cx),
     }
 }
 
