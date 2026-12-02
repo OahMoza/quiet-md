@@ -147,7 +147,16 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
     let trimmed = out.trim_end().len();
     out.truncate(trimmed);
     out.push('\n');
-    Export { text: out, files: w.files, generated: w.generated, missing: w.missing }
+    Export { text: not_front_matter(out), files: w.files, generated: w.generated, missing: w.missing }
+}
+
+/// A text opening with a `---` line (a divider first) would read back as front matter
+/// when a second `---` line follows: the first is written `***`.
+fn not_front_matter(text: String) -> String {
+    match text.strip_prefix("---\n").filter(|_| !front_matter(&text).0.is_empty()) {
+        Some(rest) => format!("***\n{rest}"),
+        None => text,
+    }
 }
 
 /// What of `blocks` a Markdown file can keep, for pasting into one: 高亮块
@@ -188,7 +197,7 @@ pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> S
     let trimmed = out.trim_end().len();
     out.truncate(trimmed);
     out.push('\n');
-    out
+    not_front_matter(out)
 }
 
 /// One top-level block as written, and the separator before it. `para`:
@@ -1076,9 +1085,7 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
             .unwrap_or_else(|| if reads_as(&canonical, &canonical, &opts) { canonical } else { preserve(original, &pieces, &opts, false, true) }),
         None => canonical,
     };
-    // A file opening with a `---` line would read back as front matter.
-    let misread = front.is_empty() && !front_matter(&body).0.is_empty();
-    let body = match body.strip_prefix("---\n").filter(|_| misread) { Some(rest) => format!("***\n{rest}"), None => body };
+    let body = if front.is_empty() { not_front_matter(body) } else { body };
     let text = if body.trim().is_empty() { front.to_string() } else { format!("{front}{body}") };
     Export { text, files: w.files, generated: vec![], missing: 0 }
 }
@@ -2177,6 +2184,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: 下载为 Markdown of a page opening with two dividers (no title)
+    /// gave `---` … `---`, which reads back as front matter, everything between gone; a file
+    /// already wrote the first `***`.
+    #[test]
+    fn a_divider_first_is_not_front_matter() {
+        let doc = crate::docxml::parse("<title></title><hr/><p>a</p><hr/><p>b</p>").unwrap();
+        let file = write_file(&doc, "", None);
+        for text in [export(&doc, &Options::default()).text, clipboard(None, &doc.blocks, Path::new("/")), file.clone()] {
+            assert!(text.starts_with("***\n"), "{text}");
+            assert_eq!(write_file(&parse_file(&text, "", None), "", None), file);
+        }
+        // with front matter of its own, a divider is `---` as ever
+        assert!(write_file(&doc, "---\nx: 1\n---\n", None).starts_with("---\nx: 1\n---\n---\n"));
     }
 
     #[test]
