@@ -1171,6 +1171,8 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
             }
             let s = w.block(b, seq);
             if s.is_empty() && !list { continue; }
+            // (as `pieces` writes it: a space first under a list held)
+            let s = match s.strip_prefix(' ') { Some(rest) if prev_list && !list && opts.file && b.kind == BlockKind::Text => format!("&#32;{rest}"), _ => s };
             // A picture found only from the library (the file moved, or an older build
             // wrote `.assets/…` or an absolute path) is written again, relative to the file: never kept as it was.
             let s = if absolute || (opts.dir.is_some() && stale(b, opts, false)) { format!("{s}\u{0}") } else { s };
@@ -2429,6 +2431,15 @@ mod tests {
         let out = write_file_with(&doc, "", &Options { original: Some(src), ..Default::default() }).text;
         assert_eq!(out, "a\n\n$\\frac{a}{b} + c$ 改\n");
         assert_eq!(write_file(&parse_file(&out, "t", None), "", None), out);
+    }
+
+    /// Found by the format fuzzer: a paragraph starting with spaces under a list (an item a tab
+    /// in) wasn't kept as the file had it when saved untouched, but written afresh.
+    #[test]
+    fn a_paragraph_with_spaces_under_a_list_is_kept() {
+        let src = "\t* a\n\n    code line\n    b\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(write_file_with(&doc, "", &Options { original: Some(src), ..Default::default() }).text, src);
     }
 
     /// Found by the format fuzzer: a file ending in an empty paragraph (`\t&nbsp;`) lost it on
