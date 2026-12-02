@@ -1550,7 +1550,10 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         if s.is_empty() {
             continue;
         }
+        // A `!` just before a link would make it a picture (`![…](…)`, `![[…]]`).
+        let bang = |out: &mut String| if out.ends_with('!') && out.bytes().rev().skip(1).take_while(|&c| c == b'\\').count() % 2 == 0 { out.insert(out.len() - 1, '\\') };
         if let Some(raw) = m.link.as_deref().and_then(|l| l.strip_prefix("quiet-wiki:")) {
+            bang(&mut out);
             let (target, label) = raw.split_once('|').unwrap_or((raw, raw));
             if s == label { out.push_str(&format!("[[{raw}]]")); }
             else { out.push_str(&format!("[[{target}|{s}]]")); }
@@ -1607,6 +1610,7 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
         if let Some(url) = m.link.as_ref().filter(|_| !bare) {
             x = format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29"));
+            if lead.is_empty() { bang(&mut out) }
         }
         // Bold right after bold (italic after italic, a strike after one) that differs inside stays
         // open (`**d<u>中</u>**`): closed and opened again, the delimiters would run together into
@@ -2261,6 +2265,20 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a link right after a `!` was written `![…](…)`, a picture's syntax,
+    /// and read back as words.
+    #[test]
+    fn a_link_after_an_exclamation_mark_stays_a_link() {
+        let doc = crate::docxml::parse("<title></title><p>Wow!<a href=\"https://a.com\">x</a> !<a href=\"#标题\"><b>!</b></a> \\!<a href=\"https://b.com\">y</a></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "Wow\\![x](https://a.com) \\![**!**](#标题) \\\\\\![y](https://b.com)\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        let mut t = RichText::plain("a!");
+        t.push("页", Marks { link: Some("quiet-wiki:页".into()), ..Default::default() });
+        let doc = Document { blocks: vec![Block::new(BlockKind::Text, t)], ..Default::default() };
+        assert_eq!(write_file(&doc, "", None), "a\\![[页]]\n");
     }
 
     /// Found by the format fuzzer: a quote or callout inside a quote or callout, written `> > …`,
