@@ -1532,6 +1532,8 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
                 display_math = true;
                 t.text[r].chars().map(|_| format!("$$\n{src}\n$$")).collect()
             }
+            // (an empty one has no Markdown: `$$` is words, or opens one that takes in what follows)
+            Some(src) if src.trim().is_empty() => String::new(),
             Some(src) => t.text[r].chars().map(|_| format!("${src}$")).collect(),
             None => match &m.inline {
                 Some(Inline { kind: InlineKind::Footnote(id), .. }) => t.text[r].chars().map(|_| format!("[^{id}]")).collect(),
@@ -2322,6 +2324,16 @@ mod tests {
         for md in ["- [x] ***<u>)\thttp://a.b/</u>***\n", "*http://a.b/c?d=1&e=2\t\\`*\n", "###### **http://a.b/c?d=1&e=2+ \u{200b}**\n", "~~#\u{a0}http://a.b/~~\n", "**a** b **c**\n"] {
             assert_eq!(write_file(&parse_file(md, "", None), "", None), md);
         }
+    }
+
+    /// Found by the format fuzzer: an empty equation was written `$$`, which read back as an
+    /// equation of what came after it up to a `$`.
+    #[test]
+    fn an_empty_equation_is_written_as_nothing() {
+        let doc = crate::docxml::parse("<title></title><p>a<latex/><a href=\"https://a.com/\"><b><em>$</em></b></a></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "a[***$***](https://a.com/)\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a picture's caption with `](` in it, escaped, ended its alt there.
