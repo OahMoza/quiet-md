@@ -1577,6 +1577,17 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         if let Some(url) = m.link.as_ref().filter(|_| !bare) {
             x = format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29"));
         }
+        // Bold right after bold (italic after italic, a strike after one) that differs inside stays
+        // open (`**d<u>中</u>**`): closed and opened again, the delimiters would run together into
+        // `****`, which no reader takes apart.
+        if lead.is_empty() && let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
+            let (a, b) = (out.len() - out.trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
+            let escaped = out[..out.len() - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
+            if a == b && (c == '*' && a <= 2 || c == '~' && a == 2) && !escaped {
+                out.truncate(out.len() - a);
+                x.drain(..b);
+            }
+        }
         out.push_str(lead);
         out.push_str(&x);
         out.push_str(trail);
@@ -2204,6 +2215,18 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: bold text then bold underlined text was written `**d****<u>中</u>**`,
+    /// which reads (here and in CommonMark) as one bold run with asterisks in it; and an escaped
+    /// `\*` closed emphasis.
+    #[test]
+    fn emphasis_next_to_the_same_emphasis_reads_back() {
+        let doc = crate::docxml::parse("<title></title><p><b>d</b><b><u>中</u></b> <em>a</em><em><del>b</del></em> <del>x</del><del><u>y</u></del> <b>p</b><em>q</em></p>\
+            <p><em><u>*</u></em> <b>*</b>|<b>\\</b><b><em>*</em></b></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "**d<u>中</u>** *a~~b~~* ~~x<u>y</u>~~ **p***q*\n\n*<u>\\*</u>* **\\***|**\\\\*****\\****\n");
+        assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
     }
 
     /// Found by the format fuzzer: a bookmark without a title was written `[url](url)`, read back
