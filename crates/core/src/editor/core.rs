@@ -3458,11 +3458,17 @@ impl Core {
     }
 
     /// Put the caret at the end of the last text unit inside block `id`
-    /// (or on it when atomic).
+    /// (or on it when atomic). Found in the tree, folds or not: blocks pasted
+    /// after a folded heading get their caret all the same (`reveal_caret` opens it).
     pub fn caret_to_end_of(&mut self, id: BlockId) {
-        let us = units(&self.doc);
-        let inside = inside_of(path_index(&self.doc.blocks), &[id]);
-        let target = us.iter().rev().find(|u| u.id == id || inside(u.id)).map(|u| u.id).unwrap_or(id);
+        fn last(b: &Block) -> Option<BlockId> {
+            let inner = match &b.kind {
+                BlockKind::Table(t) => t.rows.iter().flatten().rev().find_map(|c| c.blocks.iter().rev().find_map(last)),
+                _ => b.children.iter().rev().find_map(last),
+            };
+            inner.or_else(|| (!b.kind.is_container() && !matches!(b.kind, BlockKind::Table(_))).then_some(b.id))
+        }
+        let target = self.block(id).and_then(last).unwrap_or(id);
         let len = self.len_of(target);
         self.sel = Selection::caret(Pos::new(target, len));
     }
@@ -3927,6 +3933,22 @@ mod tests {
         c.apply_marks_to_blocks(&ids, |m| m.text_color = Some(ColorName("red".into())));
         assert_eq!(xml(&c), "<title>T</title>\n<p><span text-color=\"red\"><b>a</b></span></p>\n<pre lang=\"rust\"><code>fn</code></pre>\n");
         assert!(c.block(code).unwrap().text.runs.iter().all(|r| r.marks == Marks::default()));
+    }
+
+    /// Found by the fuzzer: Markdown with a quote pasted on an empty folded heading left the
+    /// caret on the quote itself (no place for a caret): the end of what was pasted was looked
+    /// for among the blocks on screen, and the fold hid it.
+    #[test]
+    fn paste_after_a_folded_heading_puts_the_caret_in_it() {
+        for md in ["> 引\n>\n> 二段", "| a |\n| - |\n| b |"] {
+            let mut c = doc("<title>T</title><h1 folded=\"true\"></h1><p>藏</p>");
+            c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
+            c.paste_markdown(md);
+            c.reveal_caret();
+            let h = c.sel.head.block;
+            assert!(c.units().iter().any(|u| u.id == h && u.text), "{md:?}: caret on {:?} in\n{}", c.block(h).map(|b| &b.kind), xml(&c));
+            assert_eq!(c.text_of(h).unwrap().text, if md.starts_with('>') { "二段" } else { "b" });
+        }
     }
 
     /// #237: the unused-asset sweep reads the disk, so an editor has to say
