@@ -1621,7 +1621,7 @@ pub fn md_inline(s: &str) -> RichText {
             let bounded = c == '_' || (c == '~' && n == 1);
             if let Some(set) = rule
                 && (!bounded || is_boundary(prev))
-                && let Some(end) = find_run(&rest[n..], run, c as u8)
+                && let Some(end) = if bounded { find_run(&rest[n..], run, c as u8) } else { find_closer(&rest[n..], run, c as u8) }
             {
                 let inner = &rest[n..n + end];
                 let after = rest[n + end + n..].chars().next();
@@ -1713,6 +1713,26 @@ fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
         while b.get(from) == Some(&ch) {
             from += 1;
         }
+    }
+    None
+}
+
+/// `find_run` for `*` and `~`: the first run that closes `delim`, which may also be a longer
+/// run starting with it whose rest opens what follows (`**a***b*`, bold then italic, as
+/// CommonMark reads it); CommonMark's rule of 3 keeps `*a**b**c*` an italic around a bold.
+fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = delim.len();
+    let mut from = 0;
+    while let Some(k) = s[from..].find(delim) {
+        let at = from + k;
+        let len = b[at..].iter().take_while(|&&x| x == ch).count();
+        if at > 0 && b[at - 1] != ch {
+            if len == n { return Some(at); }
+            let opens = s[at + len..].chars().next().is_some_and(|c| !c.is_whitespace());
+            if (1..=3).contains(&(len - n)) && opens && ((n + len) % 3 != 0 || n % 3 == 0 && len % 3 == 0) { return Some(at); }
+        }
+        from = at + len.max(1);
     }
     None
 }
@@ -1875,6 +1895,16 @@ mod tests {
     fn markdown_underline_tags() {
         let under = |s: &str| { let t = super::md_inline(s); t.spans().filter(|(_, m)| m.underline).map(|(r, _)| t.text[r].to_string()).collect::<Vec<_>>().join("|") };
         assert_eq!(under("a <u>b</u> c"), "b");
+        // Found by the format fuzzer: emphasis right after emphasis, as the Markdown writer puts it
+        // (closing and opening delimiters run together), reads as written.
+        let marks = |s: &str| super::md_inline(s).spans().map(|(_, m)| (m.bold, m.italic, m.strike)).collect::<Vec<_>>();
+        let (b, i, bi, st) = ((true, false, false), (false, true, false), (true, true, false), (false, false, true));
+        assert_eq!(marks("**a***b*"), [b, i]);
+        assert_eq!(marks("*a***b**"), [i, b]);
+        assert_eq!(marks("***😀*****e**"), [bi, b]);
+        assert_eq!(marks("~~a~~~~b~~"), [st]);
+        assert_eq!(marks("*a**b**c*"), [i, bi, i]);
+        assert_eq!(super::md_inline("**a***").text, "**a***");
         assert_eq!(under("<u>a <u>b</u> c</u>"), "a b c");
         assert_eq!(under("<u>a `</u>` b</u>"), "a |</u>| b");
         // Unpaired, empty, escaped or other tags stay text.
