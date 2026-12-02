@@ -1410,8 +1410,19 @@ fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<St
     // 表注: Markdown has no caption slot of its own; a plain line above the
     // table, then a blank line, keeps the text (and its `$…$` source) beside
     // the table without claiming a new syntax.
+    // Its words are escaped as a paragraph's are, reading back as one (its `$…$` as they are).
     match t.caption.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        Some(c) => format!("{c}\n\n{body}"),
+        Some(c) => {
+            static MATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\$[^$\r\n]+\$").unwrap());
+            let (mut out, mut end) = (String::new(), 0);
+            for m in MATH.find_iter(c) {
+                out.push_str(&escape(&c[end..m.start()]));
+                out.push_str(m.as_str());
+                end = m.end();
+            }
+            out.push_str(&escape(&c[end..]));
+            format!("{}\n\n{body}", hold_start(out))
+        }
         None => body,
     }
 }
@@ -2241,6 +2252,17 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Found by the format fuzzer: a table's caption was written as it is, `_=` or `*a*` read back
+    /// otherwise (as the paragraph it becomes) and was escaped at the next save.
+    #[test]
+    fn a_tables_caption_is_escaped_as_words() {
+        let doc = |c: &str| crate::docxml::parse(&format!("<title></title><table caption=\"{c}\"><tr><td><p></p></td></tr></table>")).unwrap();
+        let md = write_file(&doc("_= *a* # $x_1^2$ [b]"), "", None);
+        assert_eq!(md, "\\_= \\*a\\* # $x_1^2$ \\[b\\]\n\n|  |\n| --- |\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
+        assert!(write_file(&doc("# x"), "", None).starts_with("\\# x\n"));
     }
 
     /// Found by the format fuzzer: an underlined address in italics read back as a link and an
