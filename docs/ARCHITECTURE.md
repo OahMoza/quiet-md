@@ -57,6 +57,8 @@ After each random edit, `crates/core/src/editor/fuzz_tests.rs` checks these inva
 - Saving and reloading preserves the document.
 - Undoing and then redoing every step returns to the same state.
 
+`random_edits_vim_keys` does the same for Vim mode alone: random key sequences (counts, operators, text objects, Visual mode, `.`, `u`, and typing with Enter and Backspace in Insert) on the same seed document. It also checks that the Normal-mode caret never sits past a line's last character.
+
 ### Direct property changes
 
 Core owns all structural edits, including adding, removing and moving blocks and merging or splitting text. A few view modules set individual block properties directly with `core.block_mut(id)`, bracketed by `checkpoint` and `changed`:

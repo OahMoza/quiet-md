@@ -286,32 +286,71 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
     }
 }
 
-/// Vim 编辑模式: a few random Normal / Visual keys (operators, counts, text objects, `.`, `u`),
-/// with typing while they leave it in Insert, then Esc.
+/// Vim 编辑模式: a few random keys (`vim_keys`), then Esc.
 fn vim_step(c: &mut Core, rng: &mut Rng) -> String {
-    use super::vim::{VimKey, VimMode, VimState};
-    const KEYS: &[char] = &['h', 'l', 'w', 'b', 'e', 'W', '0', '$', '^', 'G', 'x', 'X', 'd', 'c', 'y', 'p', 'P', 'J', 'D', 'C', 'o', 'O',
-        'i', 'a', 'A', 'v', 'V', 'u', '.', '~', 'r', '>', '<', '2', '3', 'f', 't', ';', 'g', '{', '}', '[', ']', 's', 'S'];
-    let mut vim = VimState::default();
+    let mut vim = super::vim::VimState::default();
     vim.enter_normal(c);
     let mut keys = String::new();
     for _ in 0..1 + rng.below(8) {
-        if vim.mode == VimMode::Insert {
-            let s = *rng.pick(TEXTS);
-            c.insert_text(s);
-            vim.note_inserted_text(s);
-            vim.handle_key(c, VimKey::named("escape"));
-            keys.push_str("‹ins›");
-            continue;
-        }
-        let k = *rng.pick(KEYS);
-        keys.push(k);
-        vim.handle_key(c, VimKey::char(k));
-        // Flash waits for labels the view would give it.
-        if vim.flash.active { vim.handle_key(c, VimKey::named("escape")); }
+        vim_key(c, &mut vim, rng, &mut keys);
     }
-    vim.handle_key(c, VimKey::named("escape"));
+    vim.handle_key(c, super::vim::VimKey::named("escape"));
     format!("vim({keys:?})")
+}
+
+/// Keys Vim's tests and fuzzing press: motions, operators, counts, text objects, Visual, `.`, `u`.
+const VIM_KEYS: &[char] = &['h', 'l', 'j', 'k', 'w', 'b', 'e', 'W', 'B', 'E', '0', '$', '^', 'G', 'x', 'X', 'd', 'c', 'y', 'p', 'P', 'J', 'D', 'C', 'Y',
+    'o', 'O', 'i', 'I', 'a', 'A', 'v', 'V', 'u', '.', '~', 'r', '>', '<', '2', '3', '0', 'f', 'F', 't', 'T', ';', ',', 'g', '{', '}', '[', ']', 'h', 's', 'S',
+    'n', 'N', '(', '"', '{', 'w', '\'', '`', 'B', 'b', ' ', '中', '😀'];
+
+/// One random key into `vim`, as the editor gives it: in Insert typing (with Enter and Backspace),
+/// `j` / `k` by logical lines (no layout here), Flash given up (it waits for labels the view has).
+fn vim_key(c: &mut Core, vim: &mut super::vim::VimState, rng: &mut Rng, log: &mut String) {
+    use super::vim::{InsertKey, VimKey, VimMode, VimViewCmd};
+    if vim.mode == VimMode::Insert {
+        match rng.below(10) {
+            0 => {
+                c.enter();
+                vim.note_inserted_key(InsertKey::Enter);
+                log.push_str("‹cr›");
+            }
+            1 => {
+                c.backspace();
+                vim.note_inserted_key(InsertKey::Backspace);
+                log.push_str("‹bs›");
+            }
+            2..=4 => {
+                vim.handle_key(c, VimKey::named("escape"));
+                log.push_str("‹esc›");
+            }
+            _ => {
+                let s = *rng.pick(TEXTS);
+                c.insert_text(s);
+                vim.note_inserted_text(s);
+                log.push_str(s);
+            }
+        }
+        return;
+    }
+    let key = match rng.below(40) {
+        0 => VimKey::named("escape"),
+        1 => VimKey::ctrl_char('r'),
+        2 => VimKey::named("backspace"),
+        _ => VimKey::char(*rng.pick(VIM_KEYS)),
+    };
+    log.push_str(&key.ch.filter(|_| !key.ctrl).map_or_else(|| format!("‹{}{}›", if key.ctrl { "C-" } else { "" }, key.key), String::from));
+    let out = vim.handle_key(c, key);
+    if let Some(VimViewCmd::MoveVertical { count, down, extend }) = out.view_cmd {
+        let us = c.units();
+        let i = us.iter().position(|u| u.id == c.sel.head.block).unwrap_or(0);
+        let j = if down { (i + count).min(us.len() - 1) } else { i.saturating_sub(count) };
+        let p = Pos::new(us[j].id, 0);
+        if extend { c.sel.head = p } else { c.sel = Selection::caret(p) }
+        vim.post_vertical_move(c);
+    }
+    if vim.flash.active {
+        vim.handle_key(c, VimKey::named("escape"));
+    }
 }
 
 /// An edit group (Vim's one undo step for a command or an Insert): a few edits inside, maybe an
@@ -617,7 +656,7 @@ fn check_blocks(blocks: &[Block], parent: Option<&BlockKind>, ids: &mut HashSet<
     Ok(())
 }
 
-fn check(c: &Core) -> Result<(), String> {
+pub(super) fn check(c: &Core) -> Result<(), String> {
     if c.doc.blocks.is_empty() {
         return Err("document has no blocks".into());
     }
@@ -762,6 +801,69 @@ fn run(seed: u64, steps: usize) {
     while c.redo() {}
     if unfolded(&c.doc) != end {
         fail(&log, &c, format!("redoing everything does not restore the final document, {}", diff(&end, &unfolded(&c.doc))));
+    }
+}
+
+/// Vim alone: random key sequences from the seed document never panic, keep the model valid after
+/// every key, and undo back to the seed (and redo to the end) step by step.
+fn run_vim(seed: u64, keys: usize) {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut c = Core::new(parse(SEED_DOC).unwrap());
+    let start = unfolded(&c.doc);
+    let mut vim = super::vim::VimState::default();
+    vim.enter_normal(&mut c);
+    let mut log = String::new();
+    for i in 0..keys {
+        if rng.chance(3) {
+            // A click somewhere, as the editor's pointer gives Vim.
+            random_selection(&mut c, &mut rng);
+            c.sel = Selection::caret(c.sel.head);
+            vim.enter_normal(&mut c);
+            log.push_str("‹click›");
+        }
+        let (before, generation) = (c.doc.clone(), c.generation);
+        vim_key(&mut c, &mut vim, &mut rng, &mut log);
+        if std::env::var("FDL_FUZZ_TRACE").is_ok() {
+            eprintln!("key {i}: …{} mode {:?} sel {:?} {:?}", log.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>(), vim.mode, c.sel, c.text_of(c.sel.head.block).map(|t| &t.text));
+        }
+        c.reveal_caret();
+        let fail = |c: &Core, e: String| -> ! {
+            let tail: String = log.chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
+            panic!("vim seed {seed}, key {i}: {e}\nlast keys: {tail}\ndocument:\n{}", serialize(&c.doc));
+        };
+        if c.generation == generation && c.doc != before {
+            fail(&c, "the document changed without bumping `generation`".into());
+        }
+        if let Err(e) = check(&c) {
+            fail(&c, e);
+        }
+        if vim.mode == super::vim::VimMode::Normal && c.text_of(c.sel.head.block).is_some_and(|t| {
+            let (ls, le) = super::vim::line_bounds(&t.text, c.sel.head.offset);
+            le > ls && c.sel.head.offset >= le
+        }) {
+            fail(&c, format!("Normal caret {:?} past its line's last character in {:?}", c.sel.head, c.text_of(c.sel.head.block).map(|t| &t.text)));
+        }
+    }
+    vim.handle_key(&mut c, super::vim::VimKey::named("escape"));
+    if let Err(e) = round_trip(&c) {
+        panic!("vim seed {seed}: {e}");
+    }
+    while c.redo() {}
+    let end = unfolded(&c.doc);
+    while c.undo() {}
+    assert!(unfolded(&c.doc) == start, "vim seed {seed}: undoing everything does not restore the seed document, {}\nkeys: {log}", diff(&start, &unfolded(&c.doc)));
+    while c.redo() {}
+    assert!(unfolded(&c.doc) == end, "vim seed {seed}: redoing everything does not restore the final document, {}\nkeys: {log}", diff(&end, &unfolded(&c.doc)));
+}
+
+#[test]
+fn random_edits_vim_keys() {
+    // FDL_FUZZ_SEEDS=n runs seeds 0..n (FDL_FUZZ_SEED=k one), FDL_FUZZ_STEPS=m keys each.
+    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
+    let seeds = match env("FDL_FUZZ_SEED") { Some(k) => k..k + 1, None => 0..env("FDL_FUZZ_SEEDS").unwrap_or(40) };
+    let keys = env("FDL_FUZZ_STEPS").unwrap_or(300) as usize;
+    for seed in seeds {
+        run_vim(seed, keys);
     }
 }
 
