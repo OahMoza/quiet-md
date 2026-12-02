@@ -1581,14 +1581,17 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
         }
         // Bold right after bold (italic after italic, a strike after one) that differs inside stays
         // open (`**d<u>中</u>**`): closed and opened again, the delimiters would run together into
-        // `****`, which no reader takes apart.
+        // `****`, which no reader takes apart. So does an underline, though `</u><u>` would read.
         if lead.is_empty() && let Some(c) = x.chars().next().filter(|c| matches!(c, '*' | '~')) {
             let (a, b) = (out.len() - out.trim_end_matches(c).len(), x.len() - x.trim_start_matches(c).len());
             let escaped = out[..out.len() - a].bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1;
-            if a == b && (c == '*' && a <= 2 || c == '~' && a == 2) && !escaped {
+            if a == b && (c == '*' && a <= 3 || c == '~' && a == 2) && !escaped {
                 out.truncate(out.len() - a);
                 x.drain(..b);
             }
+        } else if lead.is_empty() && x.starts_with("<u>") && out.ends_with("</u>") && !out.ends_with("\\</u>") {
+            out.truncate(out.len() - 4);
+            x.drain(..3);
         }
         out.push_str(lead);
         out.push_str(&x);
@@ -2263,6 +2266,12 @@ mod tests {
         let md = write_file(&doc, "", None);
         assert_eq!(md, "**d<u>中</u>** *a~~b~~* ~~x<u>y</u>~~ **p***q*\n\n*<u>\\*</u>* **\\***|**\\\\*****\\****\n");
         assert_eq!(crate::docxml::serialize(&parse_file(&md, "", None)), crate::docxml::serialize(&doc));
+        // Bold italic next to bold italic, an underline next to one: an address there (a link once
+        // read back) is written as it was before.
+        let doc = crate::docxml::parse("<title></title><p><u>http://a.b/c?</u> <b><em>http://a.b/c?d=1*</em></b> <b><em>a</em></b><b><em><u>b</u></em></b></p>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "<u>http://a.b/c?</u> ***http://a.b/c?d=1\\**** ***a<u>b</u>***\n");
+        assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 
     /// Found by the format fuzzer: a bookmark without a title was written `[url](url)`, read back
