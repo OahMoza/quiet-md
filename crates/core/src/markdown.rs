@@ -2186,6 +2186,20 @@ mod tests {
         }
     }
 
+    /// Found by the format fuzzer: an empty heading, written `### `, read back as a paragraph
+    /// of `###`, and was saved as words from then on.
+    #[test]
+    fn an_empty_heading_stays_a_heading() {
+        let doc = crate::docxml::parse("<title></title><h3></h3><p>###</p><p>#</p><h1>x</h1>").unwrap();
+        let md = write_file(&doc, "", None);
+        assert_eq!(md, "### \n\n\\###\n\n\\#\n\n# x\n");
+        let back = parse_file(&md, "", None);
+        assert_eq!(crate::docxml::serialize(&back), crate::docxml::serialize(&doc));
+        assert!(matches!(parse_file("#\n\n###### \n", "", None).blocks.iter().map(|b| b.kind.clone()).collect::<Vec<_>>()[..],
+            [BlockKind::Heading { level: 1, .. }, BlockKind::Heading { level: 6, .. }]));
+        assert_eq!(parse_file("＃\n", "", None).blocks[0].kind, BlockKind::Text);
+    }
+
     /// Found by the format fuzzer: 下载为 Markdown of a page opening with two dividers (no title)
     /// gave `---` … `---`, which reads back as front matter, everything between gone; a file
     /// already wrote the first `***`.
