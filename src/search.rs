@@ -507,7 +507,10 @@ impl Workspace {
         };
         self.search_sel = Some(next);
         let title = usize::from(self.search_query(cx).is_empty());
-        self.search_scroll.scroll_to_item(next + title);
+        let local = self.search_results(cx).len();
+        // A 知识库 row is one more child after its heading; the KB group only shows with a query.
+        let ix = if next < local { next + title } else { local + title + 1 + (next - local) };
+        self.search_scroll.scroll_to_item(ix);
         cx.notify();
     }
 
@@ -546,6 +549,16 @@ impl Workspace {
             return recent;
         }
         self.search_cache.borrow_mut().rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).rows.clone()
+    }
+
+    /// Whether the knowledge base is still thinking about this query: the dialog says
+    /// nothing about having found none until it has answered.
+    fn kb_pending(&self, q: &str) -> bool {
+        if q.is_empty() || !crate::kb_search::configured() {
+            return false;
+        }
+        let (asked, _, _) = crate::kb_search::snapshot();
+        asked != q
     }
 
     /// How many 知识库 rows the dialog is showing: only once the answer is for this query.
@@ -698,7 +711,8 @@ impl Workspace {
                     .child(crate::settings::tr("最近浏览", "Recently viewed")),
             );
         }
-        if results.is_empty() && !q.is_empty() {
+        // "Nothing found" waits for the knowledge base too: a KB hit is a result.
+        if results.is_empty() && !q.is_empty() && self.kb_rows(&q) == 0 && !self.kb_pending(&q) {
             list = list.child(
                 div()
                     .flex_none()
