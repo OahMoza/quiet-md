@@ -3344,6 +3344,13 @@ impl Store {
         if budget { crate::versions::fit_budget(&base); }
     }
 
+    /// 版本历史 for a write that comes from outside the editor's own saves — a property
+    /// edited in the page, say: `previous` is the file's text before it, kept so the reader
+    /// can go back to it.
+    pub fn keep_version_of(&self, id: &str, previous: &str) {
+        self.keep_version(id, previous, true, true);
+    }
+
     /// 放弃修改 (保存失败): the edits given up are kept as a version, never written to the file.
     pub fn keep_unsaved(&self, id: &str, doc: &Document) {
         let disk = crate::vfs::read_to_string(self.path(id)).ok();

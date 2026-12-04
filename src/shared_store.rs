@@ -601,6 +601,8 @@ impl SharedStore {
     pub fn related_of(&self, id: &str) -> Vec<String> { self.on(id, |s| s.related_of(id).to_vec()).unwrap_or_default() }
     /// The documents a document's `[[name]]` links name, as ids.
     pub fn wiki_of(&self, id: &str) -> Vec<String> { self.on(id, |s| s.wiki_of(id).to_vec()).unwrap_or_default() }
+    /// 版本历史 for a write from outside the editor: the text before it is kept as a version.
+    pub fn keep_version_of(&self, id: &str, previous: &str) { self.on(id, |s| s.keep_version_of(id, previous)); }
     /// Every open top-level folder by key, for the 2 s look.
     pub fn top_keys_dirs(&self) -> Vec<(String, PathBuf)> { self.0.borrow().tops.folders.iter().filter(|r| r.store.is_some()).map(|r| (r.key.clone(), r.path.clone())).collect() }
     /// Every open top-level folder, for what scans them all (unused images, wiki links).

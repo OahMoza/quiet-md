@@ -2014,6 +2014,8 @@ impl Workspace {
         if new_front == front {
             return;
         }
+        // 版本历史: the file before this write stays reachable, as it does for an editor save.
+        self.store.keep_version_of(&id, &text);
         if fdl_core::vfs::write(&path, format!("{new_front}{body}").as_bytes()).is_err() {
             return;
         }
