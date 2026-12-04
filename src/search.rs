@@ -468,6 +468,20 @@ impl Workspace {
 
     pub(crate) fn pick_search(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (q, o) = (self.search_query(cx), self.search_options());
+        let local = self.search_results(cx).len();
+        // Past Quiet's own hits: a 知识库 row, which knows its file but not a block.
+        if row >= local {
+            let (asked, hits, _) = crate::kb_search::snapshot();
+            if asked != q {
+                return;
+            }
+            let Some(hit) = hits.get(row - local) else { return };
+            let Some(path) = crate::kb_search::path_of(hit) else { return };
+            let Ok(id) = self.store.open_local(&path) else { return };
+            self.close_search(window, cx);
+            self.open(&id, window, cx);
+            return;
+        }
         let Some((id, body_hit)) = self.search_results(cx).get(row).map(|e| (e.id.clone(), body_hit(e, &q, o))) else { return };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
@@ -484,7 +498,7 @@ impl Workspace {
     }
 
     pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.search_results(cx).len();
+        let n = self.search_results(cx).len() + self.kb_rows(&self.search_query(cx));
         if n == 0 { self.search_sel = None; return; }
         let next = match self.search_sel {
             Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
@@ -532,6 +546,15 @@ impl Workspace {
             return recent;
         }
         self.search_cache.borrow_mut().rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).rows.clone()
+    }
+
+    /// How many 知识库 rows the dialog is showing: only once the answer is for this query.
+    fn kb_rows(&self, q: &str) -> usize {
+        if q.is_empty() || !crate::kb_search::configured() {
+            return 0;
+        }
+        let (asked, hits, status) = crate::kb_search::snapshot();
+        if asked == q && status.is_none() { hits.len() } else { 0 }
     }
 
     /// Each hit row's height for `q` (not empty): the summary's line count
@@ -738,8 +761,10 @@ impl Workspace {
                 list = list.child(heading(format!("{}: {why}", crate::settings::tr("知识库", "Knowledge base"))));
             } else if !hits.is_empty() {
                 list = list.child(heading(format!("{} ({})", crate::settings::tr("知识库", "Knowledge base"), hits.len())));
+                let base = results.len();
                 for (n, hit) in hits.into_iter().enumerate() {
                     let pick = hit.clone();
+                    let row = base + n;
                     list = list.child(
                         div()
                             .id(("kb-hit", n))
@@ -752,6 +777,13 @@ impl Workspace {
                             .flex_col()
                             .gap(px(2.))
                             .cursor_pointer()
+                            .when(self.search_sel == Some(row), |d| d.bg(Theme::fill_hover()))
+                            .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
+                                if *hovered && w.search_sel != Some(row) {
+                                    w.search_sel = Some(row);
+                                    cx.notify();
+                                }
+                            }))
                             .hover(|d| d.bg(Theme::fill_hover_strong()))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 let Some(path) = crate::kb_search::path_of(&pick) else { return };

@@ -3,15 +3,21 @@
 //! The process runs off the main thread, one pause after typing, and an answer
 //! that arrives for an older query is dropped (`generation`). Nothing here runs
 //! unless a root is set: the setting is the switch.
+//!
+//! `catalog list` is read once and kept for a minute (`LIST_TTL`): a query then
+//! costs one process per KB, not one more for the catalog every time.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 
 use crate::app::Workspace;
+
+/// How long the catalog's answer is trusted before it is read again.
+const LIST_TTL: Duration = Duration::from_secs(60);
 
 /// One entry the knowledge base matched, as `ops-kb query --json` reports it.
 #[derive(Clone, Debug, Default)]
@@ -34,8 +40,10 @@ struct State {
     hits: Vec<Hit>,
     /// Why there are no hits, when the run could not answer.
     status: Option<String>,
-    /// KB id → the folder its entries live in, from `catalog list`.
+    /// The KB ids `catalog list` named, and where each one lives.
+    ids: Vec<String>,
     roots: HashMap<String, PathBuf>,
+    listed: Option<Instant>,
 }
 
 static STATE: LazyLock<RwLock<State>> = LazyLock::new(|| RwLock::new(State::default()));
@@ -56,7 +64,7 @@ pub(crate) fn clear() {
     s.status = None;
 }
 
-/// Where a hit's file is, once `catalog list` has said where its KB lives.
+/// Where a hit's file is, once the catalog has said where its KB lives.
 pub(crate) fn path_of(hit: &Hit) -> Option<PathBuf> {
     let root = STATE.read().unwrap().roots.get(&hit.kb_id).cloned()?;
     Some(root.join(&hit.path))
@@ -67,17 +75,17 @@ fn command() -> String {
     if bin.trim().is_empty() { "ops-kb".to_string() } else { bin.trim().to_string() }
 }
 
-/// `catalog list` once, then a query per registered KB: `(hits, why none, roots)`.
-fn run(home: &str, exe: &str, q: &str) -> (Vec<Hit>, Option<String>, HashMap<String, PathBuf>) {
+/// `catalog list`: the KB ids, where each lives, and why not when it failed.
+fn catalog(home: &str, exe: &str) -> (Vec<String>, HashMap<String, PathBuf>, Option<String>) {
     let mut roots = HashMap::new();
     let listed = std::process::Command::new(exe).args(["catalog", "list", "--json"]).env("OPS_KB_HOME", home).output();
     let text = match listed {
         Ok(o) if o.status.success() => o.stdout,
-        Ok(o) => return (Vec::new(), Some(format!("catalog list: {}", o.status.code().unwrap_or(-1))), roots),
-        Err(e) => return (Vec::new(), Some(format!("{exe}: {e}")), roots),
+        Ok(o) => return (Vec::new(), roots, Some(format!("catalog list: {}", o.status.code().unwrap_or(-1)))),
+        Err(e) => return (Vec::new(), roots, Some(format!("{exe}: {e}"))),
     };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) else {
-        return (Vec::new(), Some("catalog list: unreadable JSON".to_string()), roots);
+        return (Vec::new(), roots, Some("catalog list: unreadable JSON".to_string()));
     };
     let mut ids: Vec<String> = Vec::new();
     for l in v["libraries"].as_array().into_iter().flatten() {
@@ -87,12 +95,17 @@ fn run(home: &str, exe: &str, q: &str) -> (Vec<Hit>, Option<String>, HashMap<Str
         }
     }
     if ids.is_empty() {
-        return (Vec::new(), Some("no KB is registered there".to_string()), roots);
+        return (ids, roots, Some("no KB is registered there".to_string()));
     }
+    (ids, roots, None)
+}
+
+/// One `query` per KB, run one after another: a KB that fails is left out.
+fn query_all(home: &str, exe: &str, q: &str, ids: &[String]) -> Vec<Hit> {
     let mut hits = Vec::new();
     for id in ids {
         let out = std::process::Command::new(exe)
-            .args(["query", "--kb-id", &id, "--query", q, "--json"])
+            .args(["query", "--kb-id", id, "--query", q, "--json"])
             .env("OPS_KB_HOME", home)
             .output();
         let Ok(o) = out else { continue };
@@ -111,7 +124,7 @@ fn run(home: &str, exe: &str, q: &str) -> (Vec<Hit>, Option<String>, HashMap<Str
             });
         }
     }
-    (hits, None, roots)
+    hits
 }
 
 /// Ask after the typing pauses; an answer for an older query never lands.
@@ -121,10 +134,11 @@ pub(crate) fn schedule(q: String, cx: &mut Context<Workspace>) {
         return;
     }
     let (home, exe) = (crate::settings::ops_kb_home(), command());
-    let generation = {
+    let (generation, cached) = {
         let mut s = STATE.write().unwrap();
         s.generation += 1;
-        s.generation
+        let fresh = s.listed.is_some_and(|t| t.elapsed() < LIST_TTL);
+        (s.generation, if fresh { s.ids.clone() } else { Vec::new() })
     };
     if q.trim().is_empty() {
         let mut s = STATE.write().unwrap();
@@ -136,16 +150,37 @@ pub(crate) fn schedule(q: String, cx: &mut Context<Workspace>) {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(Duration::from_millis(250)).await;
         let asked = q.clone();
-        let (hits, status, roots) = cx.background_executor().spawn(async move { run(&home, &exe, &asked) }).await;
+        let (hits, status, ids, roots) = cx
+            .background_executor()
+            .spawn(async move {
+                if cached.is_empty() {
+                    let (ids, roots, why) = catalog(&home, &exe);
+                    if let Some(why) = why {
+                        return (Vec::new(), Some(why), ids, roots);
+                    }
+                    let hits = query_all(&home, &exe, &asked, &ids);
+                    (hits, None, ids, roots)
+                } else {
+                    let hits = query_all(&home, &exe, &asked, &cached);
+                    (hits, None, cached, HashMap::new())
+                }
+            })
+            .await;
         let _ = this.update(cx, |_, cx| {
             let mut s = STATE.write().unwrap();
             if s.generation != generation {
                 return;
             }
+            if !ids.is_empty() {
+                s.ids = ids;
+                s.listed = Some(Instant::now());
+            }
+            if !roots.is_empty() {
+                s.roots = roots;
+            }
             s.query = q;
             s.hits = hits;
             s.status = status;
-            s.roots = roots;
             cx.notify();
         });
     })
