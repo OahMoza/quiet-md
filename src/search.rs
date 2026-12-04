@@ -197,10 +197,13 @@ struct Folded {
     body: Arc<str>,
     title_l: Option<String>,
     body_l: Option<Box<str>>,
+    /// The knowledge base id the file declares in its front matter, lowercased: a
+    /// knowledge base names an entry by it, so 搜索 finds the entry by it too.
+    kb: Option<String>,
 }
 
 impl Folded {
-    fn new(e: &Entry) -> Self {
+    fn new(e: &Entry, kb: Option<String>) -> Self {
         let title_l = e.title.to_lowercase();
         let body_l = e.body.to_lowercase();
         Folded {
@@ -209,6 +212,7 @@ impl Folded {
             body: e.body.clone(),
             title_l: (title_l != e.title).then_some(title_l),
             body_l: (*body_l != *e.body).then(|| body_l.into()),
+            kb: kb.map(|k| k.to_lowercase()),
         }
     }
     fn title_l(&self) -> &str { self.title_l.as_deref().unwrap_or(&self.title) }
@@ -247,7 +251,7 @@ struct Hits {
 }
 
 impl SearchCache {
-    fn sync(&mut self, entries: &[Entry]) {
+    fn sync(&mut self, entries: &[Entry], kb_of: impl Fn(&str) -> Option<String>) {
         if self.docs.len() == entries.len() && self.docs.iter().zip(entries).all(|(d, e)| d.holds(e)) {
             // Same text in a new allocation: keep the new one so the next check is a pointer compare.
             for (d, e) in self.docs.iter_mut().zip(entries) { d.body = e.body.clone(); }
@@ -258,15 +262,15 @@ impl SearchCache {
             .iter()
             .map(|e| match old.remove(&e.id) {
                 Some(d) if d.holds(e) => Folded { body: e.body.clone(), ..d },
-                _ => Folded::new(e),
+                _ => Folded::new(e, kb_of(&e.id)),
             })
             .collect();
         self.generation += 1;
     }
 
     /// The hits for `q` (not empty; lowercase unless 区分大小写) among `entries`, but `twins`.
-    fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>) -> &mut Hits {
-        self.sync(entries);
+    fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>, kb_of: impl Fn(&str) -> Option<String>) -> &mut Hits {
+        self.sync(entries, kb_of);
         let o = self.options;
         if !matches!(&self.hits, Some(h) if h.generation == self.generation && h.q == q && h.options == o && h.twins == twins) {
             // No toggle on: a plain `contains` on the lowercased text.
@@ -277,6 +281,9 @@ impl SearchCache {
                 // A folder with a 正文 is found as that document (#357), not twice.
                 if entries[i].note.is_some() || twins[i] { continue; }
                 if hit(&d.title, d.title_l()) {
+                    rows.push(i)
+                } else if d.kb.as_deref().is_some_and(|k| hit(k, k)) {
+                    // A knowledge base calls the entry by this name: it ranks as a name, not as text.
                     rows.push(i)
                 } else if !o.title_only && hit(&d.body, d.body_l()) {
                     body.push(i)
@@ -524,7 +531,7 @@ impl Workspace {
             recent.truncate(RECENT);
             return recent;
         }
-        self.search_cache.borrow_mut().rows(&self.entries, q, twins).rows.clone()
+        self.search_cache.borrow_mut().rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).rows.clone()
     }
 
     /// Each hit row's height for `q` (not empty): the summary's line count
@@ -533,7 +540,7 @@ impl Workspace {
         let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
         let mut cache = self.search_cache.borrow_mut();
         let cache = &mut *cache;
-        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights && *font == theme::ui_family() {
+        if let Some((font, h)) = &cache.rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).heights && *font == theme::ui_family() {
             return h.clone();
         }
         let SearchCache { docs, hits, ascii, options, .. } = cache;
@@ -788,41 +795,53 @@ mod tests {
         ];
         let mut cache = SearchCache::default();
         for q in ["apple", "äp", "ä", "苹果", "e", "zzz"] {
-            assert_eq!(cache.rows(&entries, q, vec![false; entries.len()]).rows, reference(&entries, q), "{q}");
+            assert_eq!(cache.rows(&entries, q, vec![false; entries.len()], |_| None).rows, reference(&entries, q), "{q}");
         }
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()], |_| None).rows, [1, 4, 0, 2, 5]);
         // A twin through a nested top-level folder is left out, and found again once it is not one.
         let twins = vec![false, false, false, false, true, false];
-        assert_eq!(cache.rows(&entries, "apple", twins).rows, [1, 0, 2, 5]);
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", twins, |_| None).rows, [1, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()], |_| None).rows, [1, 4, 0, 2, 5]);
+    }
+
+    #[test]
+    fn a_knowledge_base_entry_is_found_by_its_id() {
+        // The title and the body hold neither word: only the front matter's id does.
+        let entries = vec![entry("a", "计费规则", "正文里没有那个词"), entry("b", "别的", "billing 只在正文")];
+        let ids = |id: &str| (id == "a").then(|| "billing-rule".to_string());
+        let mut cache = SearchCache::default();
+        // The id ranks with the names, ahead of a body hit.
+        assert_eq!(cache.rows(&entries, "billing", vec![false; 2], ids).rows, [0, 1]);
+        assert_eq!(cache.rows(&entries, "计费", vec![false; 2], ids).rows, [0]);
+        assert!(cache.rows(&entries, "nothing", vec![false; 2], ids).rows.is_empty());
     }
 
     #[test]
     fn hits_follow_library_changes() {
         let mut entries = vec![entry("a", "One", "alpha"), entry("b", "Two", "beta")];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1]);
-        cache.rows(&entries, "beta", vec![false; entries.len()]).heights = Some(("", vec![58.]));
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [1]);
+        cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).heights = Some(("", vec![58.]));
         let generation = cache.generation;
         // The same text in new allocations (a fresh `Store::list`) keeps the hits.
         let fresh: Vec<Entry> = entries.iter().map(|e| entry(&e.id, &e.title, e.body.as_ref())).collect();
-        assert!(cache.rows(&fresh, "beta", vec![false; fresh.len()]).heights.is_some());
+        assert!(cache.rows(&fresh, "beta", vec![false; fresh.len()], |_| None).heights.is_some());
         assert_eq!(cache.generation, generation);
         // An edited body, a renamed title, an added and a removed document each drop them.
         entries[0].body = "alpha beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert!(cache.rows(&entries, "beta", vec![false; entries.len()]).heights.is_none());
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [0, 1]);
+        assert!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).heights.is_none());
         entries[1].title = "Beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1, 0]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [1, 0]);
         entries.insert(0, entry("c", "Gamma", "BETA"));
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [2, 0, 1]);
         entries.remove(2);
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [0]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [0, 1]);
+        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()], |_| None).rows, [0]);
         // Reordered (sorted by modification) entries map to their new places.
         entries.reverse();
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [1]);
-        assert_eq!(cache.rows(&[], "gamma", vec![]).rows, Vec::<usize>::new());
+        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()], |_| None).rows, [1]);
+        assert_eq!(cache.rows(&[], "gamma", vec![], |_| None).rows, Vec::<usize>::new());
     }
 
     #[test]
@@ -876,19 +895,19 @@ mod tests {
             entry("d", "Other", "Rust"),
         ];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2, 1, 3]);
         cache.options = WORD;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 1, 2, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 1, 2, 3]);
         cache.options = CASE;
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0, 3]);
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()], |_| None).rows, [0, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [2, 0, 1]);
         cache.options = TITLE;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2]);
         assert!(snippet("learn rust", "rust", TITLE).is_none());
         cache.options = SearchOptions { case: true, word: true, title_only: true };
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0]);
+        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()], |_| None).rows, [0]);
         // Switching back gives the plain hits again, not a stale cache.
         cache.options = SearchOptions::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2, 1, 3]);
     }
 }
