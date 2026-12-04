@@ -447,6 +447,8 @@ impl Workspace {
         });
         window.focus(&search.focus_handle(cx), cx);
         self.search_scroll.set_offset(point(px(0.), px(0.)));
+        // 知识库: read the catalog now, off the typing path.
+        crate::kb_search::prime(cx);
         cx.notify();
     }
 

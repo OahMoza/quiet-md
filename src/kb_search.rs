@@ -127,6 +127,31 @@ fn query_all(home: &str, exe: &str, q: &str, ids: &[String]) -> Vec<Hit> {
     hits
 }
 
+/// Read the catalog before it is needed (opening 搜索), so the first query costs one
+/// process instead of two.
+pub(crate) fn prime(cx: &mut Context<Workspace>) {
+    if !configured() {
+        return;
+    }
+    if STATE.read().unwrap().listed.is_some_and(|t| t.elapsed() < LIST_TTL) {
+        return;
+    }
+    let (home, exe) = (crate::settings::ops_kb_home(), command());
+    cx.spawn(async move |this, cx| {
+        let (ids, roots, _) = cx.background_executor().spawn(async move { catalog(&home, &exe) }).await;
+        if ids.is_empty() {
+            return;
+        }
+        let _ = this.update(cx, |_, _| {
+            let mut s = STATE.write().unwrap();
+            s.ids = ids;
+            s.roots = roots;
+            s.listed = Some(Instant::now());
+        });
+    })
+    .detach();
+}
+
 /// Ask after the typing pauses; an answer for an older query never lands.
 pub(crate) fn schedule(q: String, cx: &mut Context<Workspace>) {
     if !configured() {
@@ -149,6 +174,11 @@ pub(crate) fn schedule(q: String, cx: &mut Context<Workspace>) {
     }
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(Duration::from_millis(250)).await;
+        // A newer keystroke came while this one waited: ask nothing at all, rather than
+        // start processes whose answers are going to be dropped.
+        if STATE.read().unwrap().generation != generation {
+            return;
+        }
         let asked = q.clone();
         let (hits, status, ids, roots) = cx
             .background_executor()
