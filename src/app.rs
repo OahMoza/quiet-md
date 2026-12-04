@@ -670,6 +670,8 @@ impl Workspace {
                     TextFieldEvent::Changed => {
                         this.search_sel = this.default_search_sel(cx);
                         this.search_scroll.set_offset(point(px(0.), px(0.)));
+                        // 知识库: nothing runs unless a deployment root is set.
+                        crate::kb_search::schedule(this.search_query(cx), cx);
                     }
                     TextFieldEvent::Up => this.move_search_sel(-1, cx),
                     TextFieldEvent::Down => this.move_search_sel(1, cx),

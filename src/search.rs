@@ -503,7 +503,7 @@ impl Workspace {
     }
 
     /// The query: trimmed, and lowercased unless 区分大小写.
-    fn search_query(&self, cx: &App) -> String {
+    pub(crate) fn search_query(&self, cx: &App) -> String {
         if self.search_cache.borrow().options.case { self.search.read(cx).text.trim().to_string() } else { self.query(cx) }
     }
 
@@ -713,6 +713,83 @@ impl Workspace {
                     list.child(div().flex_none().h(px(h)).into_any_element())
                 };
                 y += h;
+            }
+        }
+        // 知识库: what `ops-kb` answered, under Quiet's own hits. Only asked when a
+        // deployment root is set (设置 › Agent › 知识库).
+        if !q.is_empty() && crate::kb_search::configured() {
+            let (asked, hits, status) = crate::kb_search::snapshot();
+            let heading = |text: String| {
+                div()
+                    .flex_none()
+                    .h(px(36.))
+                    .pt(px(6.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(Theme::text_caption())
+                    .child(ui_text(text))
+            };
+            if asked != q {
+                list = list.child(heading(crate::settings::tr("查询知识库…", "Asking the knowledge base…").to_string()));
+            } else if let Some(why) = status {
+                list = list.child(heading(format!("{}: {why}", crate::settings::tr("知识库", "Knowledge base"))));
+            } else if !hits.is_empty() {
+                list = list.child(heading(format!("{} ({})", crate::settings::tr("知识库", "Knowledge base"), hits.len())));
+                for (n, hit) in hits.into_iter().enumerate() {
+                    let pick = hit.clone();
+                    list = list.child(
+                        div()
+                            .id(("kb-hit", n))
+                            .flex_none()
+                            .mx(px(6.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(6.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(Theme::fill_hover_strong()))
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                let Some(path) = crate::kb_search::path_of(&pick) else { return };
+                                let Ok(id) = w.store.open_local(&path) else { return };
+                                w.close_search(window, cx);
+                                w.open(&id, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .text_color(Theme::text())
+                                            .child(ui_text(format!("{} · {}", hit.entry_id, hit.title))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(11.))
+                                            .text_color(Theme::text_caption())
+                                            .child(ui_text(format!("{} · {}", hit.kb_id, hit.status))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(Theme::text_caption())
+                                    .child(ui_text(hit.excerpt)),
+                            ),
+                    );
+                }
             }
         }
 
