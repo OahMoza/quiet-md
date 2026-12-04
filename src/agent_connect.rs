@@ -84,6 +84,113 @@ fn part(title: &'static str, badge: Option<&'static str>, line: &'static str, bo
 
 fn small(s: &'static str) -> Div { div().text_size(px(geo().text_xs)).line_height(px(geo().text_xs * 1.5)).text_color(color::muted_foreground()).child(s) }
 
+/// 设置 › Agent › 知识库: what the last 检查 said. A process is not run per frame, and the
+/// answer outlives the page being left and opened again.
+static KB_STATUS: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Ask the configured `ops-kb` what it can see: one process, off the main thread.
+fn check_kb(cx: &mut Context<Workspace>) {
+    let home = crate::settings::ops_kb_home();
+    let bin = crate::settings::ops_kb_bin();
+    if home.trim().is_empty() {
+        *KB_STATUS.write().unwrap() = Some(tr("先选一个 ops-kb 的部署根。", "Choose an ops-kb deployment root first.").into());
+        cx.notify();
+        return;
+    }
+    let exe = if bin.trim().is_empty() { "ops-kb".to_string() } else { bin.trim().to_string() };
+    *KB_STATUS.write().unwrap() = Some(tr("检查中…", "Checking…").into());
+    cx.notify();
+    let task = cx.background_executor().spawn(async move {
+        let out = std::process::Command::new(&exe).args(["catalog", "list", "--json"]).env("OPS_KB_HOME", home.trim()).output();
+        match out {
+            Ok(o) if o.status.success() => match serde_json::from_slice::<serde_json::Value>(&o.stdout) {
+                Ok(v) => {
+                    let ids: Vec<String> = v["libraries"].as_array().map(|a| a.iter().filter_map(|l| l["kb_id"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    if ids.is_empty() {
+                        tr("已连上，但部署根里没有登记的 KB。", "Connected, but no KB is registered there.").to_string()
+                    } else {
+                        format!("{}: {}", tr("已连上", "Connected"), ids.join(", "))
+                    }
+                }
+                Err(_) => tr("ops-kb 答了，但不是预期的 JSON。", "ops-kb answered, but not with the JSON expected.").to_string(),
+            },
+            Ok(o) => format!(
+                "{} {}: {}",
+                tr("ops-kb 退出码", "ops-kb exited"),
+                o.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("")
+            ),
+            Err(e) => format!("{} {exe}: {e}", tr("跑不起来", "Cannot run")),
+        }
+    });
+    cx.spawn(async move |this, cx| {
+        let line = task.await;
+        let _ = this.update(cx, |_, cx| {
+            *KB_STATUS.write().unwrap() = Some(line);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// 设置 › Agent › 知识库: where the knowledge base is, and whether it answers.
+fn knowledge_card(cx: &mut Context<Workspace>) -> AnyElement {
+    let home = crate::settings::ops_kb_home();
+    let shown = if home.trim().is_empty() { tr("未设置", "Not set").to_string() } else { home.clone() };
+    let status = KB_STATUS.read().unwrap().clone();
+    let mut body: Vec<AnyElement> = vec![
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(geo().text_xs))
+                    .text_color(color::foreground())
+                    .child(shown),
+            )
+            .child(Button::outline("kb-pick").label(tr("选择部署根…", "Choose…")).on_click(cx.listener(|_, _, window, cx| {
+                let paths = crate::local_folders::pick(cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(paths) = paths.await else { return };
+                    let Some(dir) = paths.into_iter().next() else { return };
+                    let _ = this.update_in(cx, |w, _, cx| {
+                        w.set_pref(|p| p.ops_kb_home = dir.to_string_lossy().into_owned(), cx);
+                        *KB_STATUS.write().unwrap() = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            })))
+            .child(Button::outline("kb-check").label(tr("检查", "Check")).on_click(cx.listener(|_, _, _, cx| check_kb(cx))))
+            .into_any_element(),
+    ];
+    if let Some(s) = status {
+        body.push(
+            div()
+                .text_size(px(geo().text_xs))
+                .line_height(px(geo().text_xs * 1.5))
+                .text_color(color::muted_foreground())
+                .child(s)
+                .into_any_element(),
+        );
+    }
+    part(
+        tr("知识库（ops-kb）", "Knowledge base (ops-kb)"),
+        Some(tr("可选", "Optional")),
+        tr(
+            "把 ops-kb 的部署根指过来，搜索也会查知识库；不填就只用 Quiet 自己的搜索。",
+            "Point at an ops-kb deployment root and 搜索 asks the knowledge base too; leave it unset to search Quiet alone.",
+        ),
+        body,
+    )
+}
+
 /// 设置 › Agent: the skill's install line, a prompt for the agent, the CLI.
 pub(crate) fn page(cx: &mut Context<Workspace>) -> AnyElement {
     let skill = part(tr("安装 Skill", "Install the skill"), Some(tr("推荐", "Recommended")), tr("把这行粘贴给你的 Agent，它会自己装好，之后就知道怎么用 Quiet。", "Paste this line to your agent. It installs itself and learns how to use Quiet."), vec![
@@ -114,7 +221,8 @@ pub(crate) fn page(cx: &mut Context<Workspace>) -> AnyElement {
     let cli_body = platform.into_iter().chain([code("copy-cli", tr("quiet ls\nquiet read 文件夹/文档\nquiet help", "quiet ls\nquiet read Folder/Note\nquiet help").into(), cx).into_any_element()]).collect();
     let cli = part("CLI", None, tr("Skill 配套的命令行工具：在终端里用 quiet 命令列出、读写、搜索文档和数据库。", "The command the skill uses: list, read, write and search documents and databases with quiet."), cli_body);
     let card = |id: &'static str, part: AnyElement| crate::design::Card::new(id).w_full().overflow_hidden().child(part).into_any_element();
+    let kb = knowledge_card(cx);
     div().w_full().flex().flex_col().gap(px(geo().section_gap))
-        .child(card("agents-skill", skill)).child(card("agents-ask", ask)).child(card("agents-cli", cli))
+        .child(card("agents-skill", skill)).child(card("agents-ask", ask)).child(card("agents-cli", cli)).child(card("agents-kb", kb))
         .into_any_element()
 }

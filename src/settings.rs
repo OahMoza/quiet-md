@@ -31,6 +31,11 @@ pub fn feishu() -> bool {
     FEISHU.load(Ordering::Relaxed)
 }
 pub(crate) fn set_base(feishu: bool) { FEISHU.store(feishu, Ordering::Relaxed); }
+
+/// 设置 › Agent › 知识库: the `ops-kb` deployment root 搜索 reads (empty: off).
+pub fn ops_kb_home() -> String { prefs().ops_kb_home }
+/// 设置 › Agent › 知识库: the `ops-kb` command to run (empty: `ops-kb` on PATH).
+pub fn ops_kb_bin() -> String { prefs().ops_kb_bin }
 /// 界面语言, in the order Settings lists them (English first, then the two Chinese).
 /// `ALL` keeps the variants' order: `LANG` holds a variant's index in it. Chinese strings are the keys:
 /// other languages look them up in `l10n` and fall back to English.
@@ -115,6 +120,12 @@ pub struct Preferences {
     pub quick_hotkey: bool,
     /// Look for a new version now and then (update.rs).
     pub auto_update: bool,
+    /// 设置 › Agent › 知识库: the `ops-kb` deployment root 搜索 reads (empty: no knowledge base).
+    #[serde(default)]
+    pub ops_kb_home: String,
+    /// The `ops-kb` command to run (empty: `ops-kb` on PATH).
+    #[serde(default)]
+    pub ops_kb_bin: String,
     /// 匿名使用统计: the `quiet` command line tool's daily counts of which
     /// commands ran (crates/cli/src/usage.rs reads it). None until the switch
     /// is touched: it then follows 自动检查更新, as before there was a switch.
@@ -239,7 +250,7 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, ops_kb_home: String::new(), ops_kb_bin: String::new() }
     }
 }
 
