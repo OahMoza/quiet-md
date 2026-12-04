@@ -19,6 +19,7 @@ mod assets;
 mod changelog;
 mod guides;
 mod clipboard;
+mod kb_search;
 #[cfg(feature = "devtools")]
 mod devtools;
 /// Without the `devtools` feature (release builds) nothing reads FDL_SCRIPT;

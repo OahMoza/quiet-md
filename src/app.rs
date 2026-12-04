@@ -670,6 +670,8 @@ impl Workspace {
                     TextFieldEvent::Changed => {
                         this.search_sel = this.default_search_sel(cx);
                         this.search_scroll.set_offset(point(px(0.), px(0.)));
+                        // 知识库: nothing runs unless a deployment root is set.
+                        crate::kb_search::schedule(this.search_query(cx), cx);
                     }
                     TextFieldEvent::Up => this.move_search_sel(-1, cx),
                     TextFieldEvent::Down => this.move_search_sel(1, cx),
@@ -1224,6 +1226,7 @@ impl Workspace {
             EditorEvent::OpenDoc(id) => this.open(id, window, cx),
             EditorEvent::OpenDocAt(id, ordinal) => this.open_at(id, *ordinal, window, cx),
             EditorEvent::HideRefs => this.ask_refs(false, cx),
+            EditorEvent::SetProperty(key, value) => this.set_property(key.clone(), value.clone(), cx),
             // from inside the editor's own update: leave once that finishes
             EditorEvent::FocusEscape => cx.defer_in(window, |w, window, cx| w.leave_focus(window, cx)),
             EditorEvent::HistoryEscape => {
@@ -1998,32 +2001,98 @@ impl Workspace {
         }
     }
 
+    /// A 属性 edited in place: the file's front matter takes the new value. The body is saved
+    /// first, so the write cannot drop what the editor still holds, and only the property's
+    /// own lines change — `frontmatter::set` leaves every other byte alone.
+    fn set_property(&mut self, key: String, value: fdl_core::frontmatter::Value, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else { return };
+        if !self.flush(cx) {
+            return;
+        }
+        let Some(path) = self.store.file_path(&id) else { return };
+        let Ok(text) = fdl_core::vfs::read_to_string(&path) else { return };
+        let (front, body) = fdl_core::markdown::front_matter(&text);
+        let Some(new_front) = fdl_core::frontmatter::set_or_add(front, &key, &value) else { return };
+        if new_front == front {
+            return;
+        }
+        // 版本历史: the file before this write stays reachable, as it does for an editor save.
+        self.store.keep_version_of(&id, &text);
+        if fdl_core::vfs::write(&path, format!("{new_front}{body}").as_bytes()).is_err() {
+            return;
+        }
+        // What the library remembered of this file is stale now: read it again.
+        self.store.forget_loaded(&id);
+        self.sync_links(cx);
+        cx.notify();
+    }
+
     /// Hand the open document the library's titles and the documents
     /// linking to it (双向链接).
     pub(crate) fn sync_links(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else { return };
         // A file in two nested top-level folders is offered once, as the open document's top-level folder has it.
         let twins = self.store.twins(&self.entries, &self.store.top_of(&id).unwrap_or_default());
-        let docs = self
+        let docs: Vec<crate::editor::links::DocRef> = self
             .entries
             .iter()
             .zip(&twins)
             // A folder with a 正文 is mentioned as that document (#357).
             .filter(|(e, twin)| e.note.is_none() && !**twin)
             .map(|(e, _)| e)
-            .map(|e| crate::editor::links::DocRef { id: e.id.clone(), title: e.title.clone(), icon: e.icon.clone(), folder: e.meta.folder.is_some(), modified: e.meta.modified, opened: e.meta.opened })
+            .map(|e| crate::editor::links::DocRef { id: e.id.clone(), title: e.title.clone(), icon: e.icon.clone(), folder: e.meta.folder.is_some(), modified: e.meta.modified, opened: e.meta.opened, kb_id: self.store.kb_id_of(&e.id) })
             .collect();
-        let backlinks = self
+        let mut backlinks: Vec<crate::editor::links::Backlink> = self
             .entries
             .iter()
             .filter(|e| e.id != id)
             .filter_map(|e| {
                 let lines: Vec<_> = e.links.iter().filter(|l| l.target == id).cloned().collect();
-                (!lines.is_empty()).then(|| crate::editor::links::Backlink { id: e.id.clone(), lines })
+                // A `[[name]]` link reaches here too: it is a link mark, not a mention.
+                let named = !lines.is_empty() || self.store.wiki_of(&e.id).iter().any(|t| t == &id);
+                named.then(|| crate::editor::links::Backlink { id: e.id.clone(), lines })
             })
             .collect();
+        // 关系: an entry whose front matter names this one in `related_to` links here too,
+        // beside the body's @ mentions — the knowledge base declares relations in its head.
+        if let Some(me) = self.store.kb_id_of(&id) {
+            let known: Vec<String> = backlinks.iter().map(|b| b.id.clone()).collect();
+            let extra: Vec<crate::editor::links::Backlink> = self
+                .entries
+                .iter()
+                .filter(|e| e.id != id && !known.contains(&e.id))
+                .filter(|e| self.store.related_of(&e.id).iter().any(|t| t == &me))
+                .map(|e| crate::editor::links::Backlink { id: e.id.clone(), lines: Vec::new() })
+                .collect();
+            backlinks.extend(extra);
+        }
         let hidden = self.entries.iter().find(|e| e.id == id).is_some_and(|e| e.meta.refs_hidden);
-        ed.update(cx, |e, cx| e.set_links(id, docs, backlinks, hidden, cx));
+        // 本文引用: what this document says about itself — the front matter's `related_to`
+        // (named by entry id) and its `[[name]]` links — beside the body's @ mentions.
+        let mut own: Vec<String> = Vec::new();
+        {
+            let mut by_kb: Vec<(String, String)> = Vec::new();
+            for e in &self.entries {
+                if let Some(k) = self.store.kb_id_of(&e.id) {
+                    by_kb.push((k, e.id.clone()));
+                }
+            }
+            for target in self.store.related_of(&id) {
+                if let Some((_, doc)) = by_kb.iter().find(|(k, _)| k == &target) {
+                    own.push(doc.clone());
+                }
+            }
+            own.extend(self.store.wiki_of(&id).iter().cloned());
+            own.sort();
+            own.dedup();
+            own.retain(|d| d != &id);
+        }
+        // 属性: the file's own front matter, read once here rather than per frame.
+        let front = self.store.front_matter_of(&id);
+        ed.update(cx, |e, cx| {
+            e.set_links(id, docs, backlinks, hidden, own, cx);
+            e.set_props(&front, cx);
+        });
     }
 
     /// A 反向引用 line: open that document at its `ordinal`th block.

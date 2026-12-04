@@ -490,7 +490,16 @@ pub struct ListProgress { pub done: std::sync::atomic::AtomicUsize, pub total: s
 struct Parsed { title: String, icon: Option<String>, body: std::sync::Arc<str>, reminders: Vec<crate::model::InlineReminder>, links: Vec<crate::model::DocLink>,
     /// Plain links to files, as written (`layout::file_link`), and the pictures and attachments
     /// a move can break, as paths from the file (`Store::file_refs`): what a move may have to rewrite.
-    files: Vec<String> }
+    files: Vec<String>,
+    /// The front matter's own `id`, when the file declares one (a knowledge base entry does):
+    /// the name `@` finds it by, beside its title.
+    kb_id: Option<String>,
+    /// The front matter's `related_to` targets, as written: a knowledge base entry's declared
+    /// neighbours, for 反向引用.
+    related: Vec<String>,
+    /// The documents this one's `[[name]]` links name, resolved (see `wiki_of`): they are
+    /// references too, though only a link mark carries them.
+    wiki: Vec<String> }
 
 /// `Store::parsed` kept between launches (#170): reading every document again
 /// on launch took ~0.45 s a file on Windows, where each read is scanned. By
@@ -498,7 +507,7 @@ struct Parsed { title: String, icon: Option<String>, body: std::sync::Arc<str>, 
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 7;
+const PARSED_CACHE: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache { version: String, docs: HashMap<PathBuf, CachedDoc> }
@@ -514,6 +523,10 @@ struct CachedDoc {
     links: Vec<(String, usize, Vec<(String, Option<String>)>)>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    kb_id: Option<String>,
+    #[serde(default)]
+    related: Vec<String>,
 }
 
 /// A document's plain links to files, and its `[[…]]` links (`quiet-wiki:`, which a move may
@@ -529,6 +542,35 @@ fn file_links(doc: &Document) -> Vec<String> {
 
 /// A path from a file's folder as a link is written (`layout::link_path` reads it back).
 fn as_href(path: &str) -> String { path.replace('%', "%25").replace('#', "%23").replace('?', "%3F") }
+
+/// What a file's front matter names: its own `id`, and the entries its `related_to` points at.
+/// A knowledge base entry carries both; anything else has neither.
+fn front_refs(text: &str) -> (Option<String>, Vec<String>) {
+    let (front, _) = crate::markdown::front_matter(text.trim_start_matches('\u{feff}'));
+    if front.is_empty() { return (None, Vec::new()) }
+    let fm = crate::frontmatter::parse(front);
+    let mut id = None;
+    let mut related = Vec::new();
+    for p in &fm.props {
+        match (p.key.as_str(), &p.value) {
+            ("id", crate::frontmatter::Value::Text(t)) if !t.is_empty() => id = Some(unquote(t)),
+            ("related_to", crate::frontmatter::Value::Inline(v)) | ("related_to", crate::frontmatter::Value::List(v)) => {
+                related = v.iter().map(|s| unquote(s)).collect();
+            }
+            ("related_to", crate::frontmatter::Value::Text(t)) if !t.is_empty() => related.push(unquote(t)),
+            _ => {}
+        }
+    }
+    (id, related)
+}
+
+/// A value as written, without the quotes the author wrapped it in.
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    let b = s.as_bytes();
+    let quoted = b.len() > 1 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0];
+    if quoted { s[1..s.len() - 1].to_string() } else { s.to_string() }
+}
 
 fn parsed_cache_version() -> String { format!("{}-{PARSED_CACHE}", env!("CARGO_PKG_VERSION")) }
 
@@ -2527,7 +2569,8 @@ impl Store {
                     let Ok(text) = (if table { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
                     let doc = if table { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
                     let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
-                    let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc) };
+                    let (kb_id, related) = front_refs(&text);
+                    let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc), kb_id, related, wiki: Vec::new() };
                     if let Some((t, len)) = stamp { self.parsed.insert(id.clone(), (t, len, parsed.clone())); }
                     parsed
                 }
@@ -3029,7 +3072,8 @@ impl Store {
                     let Ok(text) = (if table { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
                     let doc = if table { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
                     let body = if table { crate::table::block_text(&self.top_dir, &crate::table::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
-                    let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc) };
+                    let (kb_id, related) = front_refs(&text);
+                    let parsed = Parsed { title: doc.title.text.clone(), icon: doc.icon.clone(), body: body.into(), reminders: doc.reminders(), links: doc.doc_links(), files: self.file_refs(&id, &doc), kb_id, related, wiki: Vec::new() };
                     if let Some((t, len)) = stamp { self.parsed.insert(id.clone(), (t, len, parsed.clone())); reparsed = true; }
                     parsed
                 }
@@ -3046,6 +3090,36 @@ impl Store {
             if let Some(f) = crate::vfs::metadata(&p).ok().and_then(|md| crate::file_ids::look(self.inodes.get(id), &meta.rel, &p, &md)) { inodes.insert(id.clone(), f); }
             let title = meta.folder.clone().unwrap_or_default();
             out.push(Entry { id: id.clone(), meta: meta.clone(), title, icon: None, body: Default::default(), reminders: vec![], links: vec![], note: None, top: String::new() });
+        }
+        // `[[name]]` links, resolved to the documents they name: the list holds every name
+        // they can mean (a title, a file stem, a path, the front matter's `id`), so a
+        // knowledge base entry is found by the name its authors write.
+        {
+            let mut by_name: HashMap<String, String> = HashMap::new();
+            for (id, m) in &self.index {
+                by_name.insert(stem_of(base_name(&m.rel)).to_lowercase(), id.clone());
+                by_name.insert(m.rel.to_lowercase(), id.clone());
+                by_name.insert(m.rel.trim_end_matches(".md").to_lowercase(), id.clone());
+            }
+            for e in &out {
+                by_name.insert(e.title.to_lowercase(), e.id.clone());
+                if let Some(k) = self.parsed.get(&e.id).and_then(|p| p.2.kb_id.clone()) {
+                    by_name.insert(k.to_lowercase(), e.id.clone());
+                }
+            }
+            for (id, (_, _, p)) in self.parsed.iter_mut() {
+                let mut targets: Vec<String> = Vec::new();
+                for f in &p.files {
+                    let Some(raw) = f.strip_prefix("quiet-wiki:") else { continue };
+                    let (name, _) = crate::markdown::wiki_parts(raw);
+                    if let Some(t) = by_name.get(&name.to_lowercase())
+                        && t != id && !targets.contains(t)
+                    {
+                        targets.push(t.clone());
+                    }
+                }
+                p.wiki = targets;
+            }
         }
         if inodes != self.inodes { self.inodes = inodes; self.inodes_due.set(true); }
         self.save_inodes();
@@ -3165,7 +3239,7 @@ impl Store {
             let Some(d) = docs.remove(&self.path(&id)) else { continue };
             let reminders = d.reminders.into_iter().map(|(expire, notify, should_notify, whole_day)| crate::model::InlineReminder { expire, notify, should_notify, whole_day }).collect();
             let links = d.links.into_iter().map(|(target, block, line)| crate::model::DocLink { target, block, line }).collect();
-            self.parsed.insert(id, (d.modified, d.len, Parsed { title: d.title, icon: d.icon, body: d.body.into(), reminders, links, files: d.files }));
+            self.parsed.insert(id, (d.modified, d.len, Parsed { title: d.title, icon: d.icon, body: d.body.into(), reminders, links, files: d.files, kb_id: d.kb_id, related: d.related, wiki: Vec::new() }));
         }
     }
 
@@ -3175,6 +3249,8 @@ impl Store {
             reminders: p.reminders.iter().map(|r| (r.expire, r.notify, r.should_notify, r.whole_day)).collect(),
             links: p.links.iter().map(|l| (l.target.clone(), l.block, l.line.clone())).collect(),
             files: p.files.clone(),
+            kb_id: p.kb_id.clone(),
+            related: p.related.clone(),
         })).collect();
         let path = parsed_cache_path(&self.top_dir, &self.key);
         if let Some(dir) = path.parent() { crate::vfs::create_dir_all(dir)?; }
@@ -3266,6 +3342,13 @@ impl Store {
         let base = self.history_base();
         let _ = crate::versions::snapshot_unbudgeted(&base, id, ext, previous.as_bytes(), crate::time::now_ms(), self.settings().history_limit(), force);
         if budget { crate::versions::fit_budget(&base); }
+    }
+
+    /// 版本历史 for a write that comes from outside the editor's own saves — a property
+    /// edited in the page, say: `previous` is the file's text before it, kept so the reader
+    /// can go back to it.
+    pub fn keep_version_of(&self, id: &str, previous: &str) {
+        self.keep_version(id, previous, true, true);
     }
 
     /// 放弃修改 (保存失败): the edits given up are kept as a version, never written to the file.
@@ -3606,6 +3689,21 @@ impl Store {
         if !self.is_markdown(id) { return String::new(); }
         let text = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
         crate::markdown::front_matter(text.trim_start_matches('\u{feff}')).0.to_string()
+    }
+
+    /// The front matter's own `id` of a document, when it declares one: what `@` finds a
+    /// knowledge base entry by, beside its title.
+    pub fn kb_id_of(&self, id: &str) -> Option<&str> { self.parsed.get(id)?.2.kb_id.as_deref() }
+
+    /// The `related_to` targets a document's front matter declares, as written.
+    pub fn related_of(&self, id: &str) -> &[String] {
+        match self.parsed.get(id) { Some(p) => &p.2.related, None => &[] }
+    }
+
+    /// The documents a document's `[[name]]` links name, as ids: 反向引用 counts them with
+    /// the body's @ mentions, which `doc_links` alone never sees (`[[…]]` is a link mark).
+    pub fn wiki_of(&self, id: &str) -> &[String] {
+        match self.parsed.get(id) { Some(p) => &p.2.wiki, None => &[] }
     }
 
     /// Where a 本机文件 is.

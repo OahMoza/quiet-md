@@ -24,6 +24,9 @@ pub struct DocRef {
     pub folder: bool,
     pub modified: u64,
     pub opened: u64,
+    /// The front matter's own `id`, when the file declares one: a knowledge base entry's
+    /// name, which `@` finds it by as it does by title.
+    pub kb_id: Option<String>,
 }
 
 /// A document linking here, with the paragraphs that do.
@@ -50,6 +53,9 @@ pub struct Links {
     pub generation: u64,
     /// 本文引用, cached against `core.generation`.
     refs: (Option<u64>, Vec<String>),
+    /// What this document declares outside its body — the front matter's `related_to` and
+    /// its `[[name]]` links — as document ids: 本文引用 lists them with the @ mentions.
+    pub own: Vec<String>,
 }
 
 /// The open @ panel: `trigger` is the byte offset of the "@", the query is
@@ -89,7 +95,7 @@ impl Links {
 }
 
 impl Editor {
-    pub fn set_links(&mut self, me: String, docs: Vec<DocRef>, backlinks: Vec<Backlink>, hidden: bool, cx: &mut Context<Self>) {
+    pub fn set_links(&mut self, me: String, docs: Vec<DocRef>, backlinks: Vec<Backlink>, hidden: bool, own: Vec<String>, cx: &mut Context<Self>) {
         let l = &mut self.links;
         if l.me != me {
             *l = Links { generation: l.generation, ..Links::default() };
@@ -103,6 +109,10 @@ impl Editor {
         }
         l.backlinks = backlinks;
         l.hidden = hidden;
+        if l.own != own {
+            l.own = own;
+            l.refs = (None, Vec::new());
+        }
         cx.notify();
     }
 
@@ -110,7 +120,13 @@ impl Editor {
     pub(super) fn doc_refs(&mut self) -> &[String] {
         if self.links.refs.0 != Some(self.core.generation) {
             let mut seen = HashSet::new();
-            let refs = self.core.doc.doc_links().into_iter().map(|l| l.target).filter(|t| seen.insert(t.clone())).collect();
+            let mut refs: Vec<String> = self.core.doc.doc_links().into_iter().map(|l| l.target).filter(|t| seen.insert(t.clone())).collect();
+            // The body's @ mentions, then what the file declares about itself.
+            for t in &self.links.own {
+                if *t != self.links.me && seen.insert(t.clone()) {
+                    refs.push(t.clone());
+                }
+            }
             self.links.refs = (Some(self.core.generation), refs);
         }
         &self.links.refs.1
@@ -176,15 +192,21 @@ impl Editor {
         text.get(m.start..self.core.sel.head.offset).unwrap_or("").trim().to_string()
     }
 
-    /// Matching documents: the most recently opened first, or title matches.
+    /// Matching documents: the most recently opened first, or matches by title or by the
+    /// front matter's own `id` (a knowledge base entry's name).
     fn mention_results(&self) -> Vec<DocRef> {
         let q = self.mention_query().to_lowercase();
         let mut out: Vec<DocRef> = self.links.docs.iter().filter(|d| d.id != self.links.me).cloned().collect();
         if q.is_empty() {
             out.sort_by(|a, b| b.opened.cmp(&a.opened).then(b.modified.cmp(&a.modified)));
         } else {
-            out.retain(|d| display_title(&d.title).to_lowercase().contains(&q));
-            out.sort_by_key(|e| std::cmp::Reverse(e.modified));
+            // An entry's `id` is what a knowledge base calls it: an id match outranks a title one.
+            let rank = |d: &DocRef| match &d.kb_id {
+                Some(id) if id.to_lowercase().contains(&q) => 0,
+                _ => 1,
+            };
+            out.retain(|d| rank(d) == 0 || display_title(&d.title).to_lowercase().contains(&q));
+            out.sort_by_key(|e| (rank(e), std::cmp::Reverse(e.modified)));
         }
         out.truncate(20);
         out
@@ -224,9 +246,15 @@ impl Editor {
         let Some(m) = self.mention.take() else { return };
         let head = self.core.sel.head;
         self.core.sel = Selection { anchor: Pos::new(m.block, m.trigger), head };
+        let kb_id = d.kb_id.clone();
         let link = crate::model::InlineDocLink { id: d.id, title: display_title(&d.title).to_string() };
         if self.core.insert_doc_link(&link).is_none() {
             self.core.sel = Selection::caret(head);
+        }
+        // 关系: the same entry, offered as a `related_to` — the author decides, the body alone
+        // would have made a passing mention a declared edge.
+        if let Some(kb) = kb_id {
+            self.suggest_relation(&kb, cx);
         }
         self.changed(window, cx);
     }
@@ -275,6 +303,12 @@ impl Editor {
                 }
             };
             let pick = d.clone();
+            // A knowledge base entry shows the name it is linked by, then when it changed.
+            let recent = crate::localized_format!("最近修改：{}", "Last modified: {}", crate::editor_ui::format_ago(d.modified));
+            let meta = match &d.kb_id {
+                Some(id) => format!("{id} · {recent}"),
+                None => recent.to_string(),
+            };
             list = list.child(
                 MenuItem::new(("mention", k))
                     .h(px(48.))
@@ -315,7 +349,7 @@ impl Editor {
                                     .line_height(px(16.))
                                     .text_color(Theme::text_placeholder())
                                     .truncate()
-                                    .child(ui_text(crate::localized_format!("最近修改：{}", "Last modified: {}", crate::editor_ui::format_ago(d.modified)))),
+                                    .child(ui_text(meta)),
                             ),
                     ),
             );

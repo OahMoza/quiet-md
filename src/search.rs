@@ -197,10 +197,13 @@ struct Folded {
     body: Arc<str>,
     title_l: Option<String>,
     body_l: Option<Box<str>>,
+    /// The knowledge base id the file declares in its front matter, lowercased: a
+    /// knowledge base names an entry by it, so 搜索 finds the entry by it too.
+    kb: Option<String>,
 }
 
 impl Folded {
-    fn new(e: &Entry) -> Self {
+    fn new(e: &Entry, kb: Option<String>) -> Self {
         let title_l = e.title.to_lowercase();
         let body_l = e.body.to_lowercase();
         Folded {
@@ -209,6 +212,7 @@ impl Folded {
             body: e.body.clone(),
             title_l: (title_l != e.title).then_some(title_l),
             body_l: (*body_l != *e.body).then(|| body_l.into()),
+            kb: kb.map(|k| k.to_lowercase()),
         }
     }
     fn title_l(&self) -> &str { self.title_l.as_deref().unwrap_or(&self.title) }
@@ -247,7 +251,7 @@ struct Hits {
 }
 
 impl SearchCache {
-    fn sync(&mut self, entries: &[Entry]) {
+    fn sync(&mut self, entries: &[Entry], kb_of: impl Fn(&str) -> Option<String>) {
         if self.docs.len() == entries.len() && self.docs.iter().zip(entries).all(|(d, e)| d.holds(e)) {
             // Same text in a new allocation: keep the new one so the next check is a pointer compare.
             for (d, e) in self.docs.iter_mut().zip(entries) { d.body = e.body.clone(); }
@@ -258,15 +262,15 @@ impl SearchCache {
             .iter()
             .map(|e| match old.remove(&e.id) {
                 Some(d) if d.holds(e) => Folded { body: e.body.clone(), ..d },
-                _ => Folded::new(e),
+                _ => Folded::new(e, kb_of(&e.id)),
             })
             .collect();
         self.generation += 1;
     }
 
     /// The hits for `q` (not empty; lowercase unless 区分大小写) among `entries`, but `twins`.
-    fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>) -> &mut Hits {
-        self.sync(entries);
+    fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>, kb_of: impl Fn(&str) -> Option<String>) -> &mut Hits {
+        self.sync(entries, kb_of);
         let o = self.options;
         if !matches!(&self.hits, Some(h) if h.generation == self.generation && h.q == q && h.options == o && h.twins == twins) {
             // No toggle on: a plain `contains` on the lowercased text.
@@ -277,6 +281,9 @@ impl SearchCache {
                 // A folder with a 正文 is found as that document (#357), not twice.
                 if entries[i].note.is_some() || twins[i] { continue; }
                 if hit(&d.title, d.title_l()) {
+                    rows.push(i)
+                } else if d.kb.as_deref().is_some_and(|k| hit(k, k)) {
+                    // A knowledge base calls the entry by this name: it ranks as a name, not as text.
                     rows.push(i)
                 } else if !o.title_only && hit(&d.body, d.body_l()) {
                     body.push(i)
@@ -440,6 +447,8 @@ impl Workspace {
         });
         window.focus(&search.focus_handle(cx), cx);
         self.search_scroll.set_offset(point(px(0.), px(0.)));
+        // 知识库: read the catalog now, off the typing path.
+        crate::kb_search::prime(cx);
         cx.notify();
     }
 
@@ -461,6 +470,20 @@ impl Workspace {
 
     pub(crate) fn pick_search(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (q, o) = (self.search_query(cx), self.search_options());
+        let local = self.search_results(cx).len();
+        // Past Quiet's own hits: a 知识库 row, which knows its file but not a block.
+        if row >= local {
+            let (asked, hits, _) = crate::kb_search::snapshot();
+            if asked != q {
+                return;
+            }
+            let Some(hit) = hits.get(row - local) else { return };
+            let Some(path) = crate::kb_search::path_of(hit) else { return };
+            let Ok(id) = self.store.open_local(&path) else { return };
+            self.close_search(window, cx);
+            self.open(&id, window, cx);
+            return;
+        }
         let Some((id, body_hit)) = self.search_results(cx).get(row).map(|e| (e.id.clone(), body_hit(e, &q, o))) else { return };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
@@ -477,7 +500,7 @@ impl Workspace {
     }
 
     pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.search_results(cx).len();
+        let n = self.search_results(cx).len() + self.kb_rows(&self.search_query(cx));
         if n == 0 { self.search_sel = None; return; }
         let next = match self.search_sel {
             Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
@@ -486,7 +509,10 @@ impl Workspace {
         };
         self.search_sel = Some(next);
         let title = usize::from(self.search_query(cx).is_empty());
-        self.search_scroll.scroll_to_item(next + title);
+        let local = self.search_results(cx).len();
+        // A 知识库 row is one more child after its heading; the KB group only shows with a query.
+        let ix = if next < local { next + title } else { local + title + 1 + (next - local) };
+        self.search_scroll.scroll_to_item(ix);
         cx.notify();
     }
 
@@ -496,7 +522,7 @@ impl Workspace {
     }
 
     /// The query: trimmed, and lowercased unless 区分大小写.
-    fn search_query(&self, cx: &App) -> String {
+    pub(crate) fn search_query(&self, cx: &App) -> String {
         if self.search_cache.borrow().options.case { self.search.read(cx).text.trim().to_string() } else { self.query(cx) }
     }
 
@@ -524,7 +550,26 @@ impl Workspace {
             recent.truncate(RECENT);
             return recent;
         }
-        self.search_cache.borrow_mut().rows(&self.entries, q, twins).rows.clone()
+        self.search_cache.borrow_mut().rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).rows.clone()
+    }
+
+    /// Whether the knowledge base is still thinking about this query: the dialog says
+    /// nothing about having found none until it has answered.
+    fn kb_pending(&self, q: &str) -> bool {
+        if q.is_empty() || !crate::kb_search::configured() {
+            return false;
+        }
+        let (asked, _, _) = crate::kb_search::snapshot();
+        asked != q
+    }
+
+    /// How many 知识库 rows the dialog is showing: only once the answer is for this query.
+    fn kb_rows(&self, q: &str) -> usize {
+        if q.is_empty() || !crate::kb_search::configured() {
+            return 0;
+        }
+        let (asked, hits, status) = crate::kb_search::snapshot();
+        if asked == q && status.is_none() { hits.len() } else { 0 }
     }
 
     /// Each hit row's height for `q` (not empty): the summary's line count
@@ -533,7 +578,7 @@ impl Workspace {
         let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
         let mut cache = self.search_cache.borrow_mut();
         let cache = &mut *cache;
-        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights && *font == theme::ui_family() {
+        if let Some((font, h)) = &cache.rows(&self.entries, q, twins, |id| self.store.kb_id_of(id)).heights && *font == theme::ui_family() {
             return h.clone();
         }
         let SearchCache { docs, hits, ascii, options, .. } = cache;
@@ -668,7 +713,8 @@ impl Workspace {
                     .child(crate::settings::tr("最近浏览", "Recently viewed")),
             );
         }
-        if results.is_empty() && !q.is_empty() {
+        // "Nothing found" waits for the knowledge base too: a KB hit is a result.
+        if results.is_empty() && !q.is_empty() && self.kb_rows(&q) == 0 && !self.kb_pending(&q) {
             list = list.child(
                 div()
                     .flex_none()
@@ -706,6 +752,92 @@ impl Workspace {
                     list.child(div().flex_none().h(px(h)).into_any_element())
                 };
                 y += h;
+            }
+        }
+        // 知识库: what `ops-kb` answered, under Quiet's own hits. Only asked when a
+        // deployment root is set (设置 › Agent › 知识库).
+        if !q.is_empty() && crate::kb_search::configured() {
+            let (asked, hits, status) = crate::kb_search::snapshot();
+            let heading = |text: String| {
+                div()
+                    .flex_none()
+                    .h(px(36.))
+                    .pt(px(6.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(Theme::text_caption())
+                    .child(ui_text(text))
+            };
+            if asked != q {
+                list = list.child(heading(crate::settings::tr("查询知识库…", "Asking the knowledge base…").to_string()));
+            } else if let Some(why) = status {
+                list = list.child(heading(format!("{}: {why}", crate::settings::tr("知识库", "Knowledge base"))));
+            } else if !hits.is_empty() {
+                list = list.child(heading(format!("{} ({})", crate::settings::tr("知识库", "Knowledge base"), hits.len())));
+                let base = results.len();
+                for (n, hit) in hits.into_iter().enumerate() {
+                    let pick = hit.clone();
+                    let row = base + n;
+                    list = list.child(
+                        div()
+                            .id(("kb-hit", n))
+                            .flex_none()
+                            .mx(px(6.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(6.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .cursor_pointer()
+                            .when(self.search_sel == Some(row), |d| d.bg(Theme::fill_hover()))
+                            .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
+                                if *hovered && w.search_sel != Some(row) {
+                                    w.search_sel = Some(row);
+                                    cx.notify();
+                                }
+                            }))
+                            .hover(|d| d.bg(Theme::fill_hover_strong()))
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                let Some(path) = crate::kb_search::path_of(&pick) else { return };
+                                let Ok(id) = w.store.open_local(&path) else { return };
+                                w.close_search(window, cx);
+                                w.open(&id, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .text_color(Theme::text())
+                                            .child(ui_text(format!("{} · {}", hit.entry_id, hit.title))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(11.))
+                                            .text_color(Theme::text_caption())
+                                            .child(ui_text(format!("{} · {}", hit.kb_id, hit.status))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(Theme::text_caption())
+                                    .child(ui_text(hit.excerpt)),
+                            ),
+                    );
+                }
             }
         }
 
@@ -788,41 +920,53 @@ mod tests {
         ];
         let mut cache = SearchCache::default();
         for q in ["apple", "äp", "ä", "苹果", "e", "zzz"] {
-            assert_eq!(cache.rows(&entries, q, vec![false; entries.len()]).rows, reference(&entries, q), "{q}");
+            assert_eq!(cache.rows(&entries, q, vec![false; entries.len()], |_| None).rows, reference(&entries, q), "{q}");
         }
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()], |_| None).rows, [1, 4, 0, 2, 5]);
         // A twin through a nested top-level folder is left out, and found again once it is not one.
         let twins = vec![false, false, false, false, true, false];
-        assert_eq!(cache.rows(&entries, "apple", twins).rows, [1, 0, 2, 5]);
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", twins, |_| None).rows, [1, 0, 2, 5]);
+        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()], |_| None).rows, [1, 4, 0, 2, 5]);
+    }
+
+    #[test]
+    fn a_knowledge_base_entry_is_found_by_its_id() {
+        // The title and the body hold neither word: only the front matter's id does.
+        let entries = vec![entry("a", "计费规则", "正文里没有那个词"), entry("b", "别的", "billing 只在正文")];
+        let ids = |id: &str| (id == "a").then(|| "billing-rule".to_string());
+        let mut cache = SearchCache::default();
+        // The id ranks with the names, ahead of a body hit.
+        assert_eq!(cache.rows(&entries, "billing", vec![false; 2], ids).rows, [0, 1]);
+        assert_eq!(cache.rows(&entries, "计费", vec![false; 2], ids).rows, [0]);
+        assert!(cache.rows(&entries, "nothing", vec![false; 2], ids).rows.is_empty());
     }
 
     #[test]
     fn hits_follow_library_changes() {
         let mut entries = vec![entry("a", "One", "alpha"), entry("b", "Two", "beta")];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1]);
-        cache.rows(&entries, "beta", vec![false; entries.len()]).heights = Some(("", vec![58.]));
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [1]);
+        cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).heights = Some(("", vec![58.]));
         let generation = cache.generation;
         // The same text in new allocations (a fresh `Store::list`) keeps the hits.
         let fresh: Vec<Entry> = entries.iter().map(|e| entry(&e.id, &e.title, e.body.as_ref())).collect();
-        assert!(cache.rows(&fresh, "beta", vec![false; fresh.len()]).heights.is_some());
+        assert!(cache.rows(&fresh, "beta", vec![false; fresh.len()], |_| None).heights.is_some());
         assert_eq!(cache.generation, generation);
         // An edited body, a renamed title, an added and a removed document each drop them.
         entries[0].body = "alpha beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert!(cache.rows(&entries, "beta", vec![false; entries.len()]).heights.is_none());
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [0, 1]);
+        assert!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).heights.is_none());
         entries[1].title = "Beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1, 0]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [1, 0]);
         entries.insert(0, entry("c", "Gamma", "BETA"));
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [2, 0, 1]);
         entries.remove(2);
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [0]);
+        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()], |_| None).rows, [0, 1]);
+        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()], |_| None).rows, [0]);
         // Reordered (sorted by modification) entries map to their new places.
         entries.reverse();
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [1]);
-        assert_eq!(cache.rows(&[], "gamma", vec![]).rows, Vec::<usize>::new());
+        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()], |_| None).rows, [1]);
+        assert_eq!(cache.rows(&[], "gamma", vec![], |_| None).rows, Vec::<usize>::new());
     }
 
     #[test]
@@ -876,19 +1020,19 @@ mod tests {
             entry("d", "Other", "Rust"),
         ];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2, 1, 3]);
         cache.options = WORD;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 1, 2, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 1, 2, 3]);
         cache.options = CASE;
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0, 3]);
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()], |_| None).rows, [0, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [2, 0, 1]);
         cache.options = TITLE;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2]);
         assert!(snippet("learn rust", "rust", TITLE).is_none());
         cache.options = SearchOptions { case: true, word: true, title_only: true };
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0]);
+        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()], |_| None).rows, [0]);
         // Switching back gives the plain hits again, not a stale cache.
         cache.options = SearchOptions::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()], |_| None).rows, [0, 2, 1, 3]);
     }
 }

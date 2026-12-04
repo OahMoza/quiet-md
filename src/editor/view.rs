@@ -35,6 +35,8 @@ pub enum EditorEvent {
     OpenDocAt(String, usize),
     /// The reference list's close button.
     HideRefs,
+    /// A 属性 edited in place: the file's front matter takes the new value.
+    SetProperty(String, fdl_core::frontmatter::Value),
     /// Switch to 阅读模式 (true) / 编辑模式 (false), e.g. "E" while reading.
     Mode(bool),
     /// 选择要展示的文档信息 / 隐藏文档信息 changed the info row.
@@ -191,6 +193,8 @@ pub struct Editor {
     pub code_hscroll: RefCell<HashMap<BlockId, (ScrollHandle, Rc<super::scrollbar::Scrollbar>)>>,
     pub mention_scroll: ScrollHandle,
     pub links: super::links::Links,
+    /// 属性: the front matter, read-only, under the last block.
+    pub props: super::props::Props,
     pub mention: Option<super::links::Mention>,
     /// Window origin of the editor (last frame); overlays are placed relative
     /// to it.
@@ -518,6 +522,7 @@ impl Editor {
             autoscroll: false,
             glide: None,
             below_h: 200.,
+            props: Default::default(),
             zoom_badge: None,
             zoom_acc: 0.,
             lit: None,
